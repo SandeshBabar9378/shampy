@@ -72,9 +72,18 @@ function createHarness(total) {
   const goTo = (index) => {
     state = carouselReducer(state, { type: "goTo", index, now: Date.now() });
   };
-  return {
+  const setHovered = (hovered) => {
+    state = carouselReducer(state, { type: "hover", hovered });
+  };
+  const advance = () => {
+    state = carouselReducer(state, { type: "advance", now: Date.now() });
+  };
+  const harness = {
     goTo,
     activeIndex: () => state.activeIndex % total,
+    hovered: () => state.hovered,
+    advance,
+    hookOptions: null,
     api: () => {
       const activeIndex = state.activeIndex % total;
       return {
@@ -82,12 +91,14 @@ function createHarness(total) {
         position: activeIndex,
         setDragValue: () => {},
         goTo,
+        setHovered,
         reducedMotion: false,
         stageRef: { current: null },
         stageSize: { width: 0, height: 0 },
       };
     },
   };
+  return harness;
 }
 
 function loadComponent(harness) {
@@ -106,7 +117,10 @@ function loadComponent(harness) {
     ...baseStubs,
     "@/lib/carouselBase": require("../.tmp-carousel/carouselBase.js"),
     "@/components/home/useCarouselBase": {
-      useCarouselBase: () => harness.api(),
+      useCarouselBase: (_total, options) => {
+        harness.hookOptions = options || null;
+        return harness.api();
+      },
     },
   };
   const evaluate = vm.runInThisContext(
@@ -224,6 +238,34 @@ test("the active dot is a pill and inactive dots stay small circles", () => {
     assert.match(dot.props.className, /(^|\s)bg-white\/60(\s|$)/);
     assert.equal(dot.props["aria-current"], undefined);
   });
+});
+
+test("desktop coverflow auto-rotates and pauses while the pointer is over it", () => {
+  const harness = createHarness(TRACKS.length);
+  const tree = render(harness);
+
+  assert.notEqual(
+    harness.hookOptions?.autoRotate,
+    false,
+    "auto-rotation must stay enabled on the desktop coverflow",
+  );
+  assert.equal(harness.hookOptions?.measureStage, true, "stage measurement stays enabled");
+
+  const section = nodes(tree).find(
+    (node) => node.props?.["aria-label"] === "Top songs right now",
+  );
+  assert.equal(typeof section.props.onMouseEnter, "function", "hover pauses rotation");
+  assert.equal(typeof section.props.onMouseLeave, "function", "leaving resumes rotation");
+
+  section.props.onMouseEnter();
+  assert.equal(harness.hovered(), true);
+  harness.advance();
+  assert.equal(harness.activeIndex(), 0, "no slide change while hovered");
+
+  section.props.onMouseLeave();
+  assert.equal(harness.hovered(), false);
+  harness.advance();
+  assert.equal(harness.activeIndex(), 1, "rotation resumes after the pointer leaves");
 });
 
 test("controls are one centred row: arrow, dots, arrow, with breathing room", () => {

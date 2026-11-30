@@ -54,11 +54,17 @@ export function useCarouselBase(
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [dragValue, setDragValue] = useState<number | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const previousTotalRef = useRef(total);
 
   const activeIndex = total > 0 ? state.activeIndex % total : 0;
   const isDragging = dragValue !== null;
 
+  // The reducer is created with the initial total already. Resetting on mount
+  // only produced an extra state update (and a jump back to slide one); reset
+  // only when the number of slides genuinely changes.
   useEffect(() => {
+    if (previousTotalRef.current === total) return;
+    previousTotalRef.current = total;
     dispatch({ type: "reset", total });
   }, [total]);
 

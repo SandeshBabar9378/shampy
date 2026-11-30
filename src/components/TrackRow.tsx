@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Play, Pause, MoreVertical, X, ListPlus, ListEnd, ListStart, Trash2, Download, DownloadCloud } from "lucide-react";
 import { AnimatedHeart, AnimatedListPlus } from "@/components/animations/MotionIcons";
 import { useRouter } from "next/navigation";
@@ -33,6 +34,21 @@ function formatDuration(seconds: number): string {
   return `${m}:${s < 10 ? "0" : ""}${s}`;
 }
 
+// Only one song-options sheet can be open at a time, but several TrackRows can
+// unmount while it is visible (e.g. after a search). Count them so the phone
+// chrome is restored even if a different row owns the sheet that was closed.
+let openOptionsSheets = 0;
+
+function setOptionsSheetChrome(hidden: boolean) {
+  if (typeof document === "undefined") return;
+  openOptionsSheets = Math.max(0, openOptionsSheets + (hidden ? 1 : -1));
+  if (openOptionsSheets > 0) {
+    document.documentElement.dataset.shubhuSheet = "open";
+  } else {
+    delete document.documentElement.dataset.shubhuSheet;
+  }
+}
+
 export function TrackRow({ track, index, queue, onPlayOverride, showSimilarBadge, playlistId, wrapText = false, eagerArtwork = true, variant = 0 }: TrackRowProps) {
   const router = useRouter();
   const dl = useDownload(track);
@@ -51,6 +67,24 @@ export function TrackRow({ track, index, queue, onPlayOverride, showSimilarBadge
     const id = window.setTimeout(() => setMounted(true), 0);
     return () => window.clearTimeout(id);
   }, []);
+
+  // The sheet is portalled to <body>; park the mini player and bottom nav
+  // while it is up so they cannot sit behind the dimmed scrim.
+  useEffect(() => {
+    if (!bottomSheetOpen) return;
+    setOptionsSheetChrome(true);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setBottomSheetOpen(false);
+        setShowMobilePlaylistMenu(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      setOptionsSheetChrome(false);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [bottomSheetOpen]);
 
   const isCurrent = currentTrack?.id === track.id;
   // likedSongIds is hydrated from localStorage in PlayerContext, so it is
@@ -264,8 +298,14 @@ export function TrackRow({ track, index, queue, onPlayOverride, showSimilarBadge
           <button
             onClick={(e) => {
               e.stopPropagation();
-              setBottomSheetOpen(true);
-              setShowDesktopMenu(true);
+              if (
+                typeof window !== "undefined" &&
+                window.matchMedia("(min-width: 768px)").matches
+              ) {
+                setShowDesktopMenu(true);
+              } else {
+                setBottomSheetOpen(true);
+              }
             }}
             className="flex items-center justify-center p-1.5 text-neutral-400 hover:text-white cursor-pointer md:opacity-0 md:group-hover:opacity-100 transition-opacity"
             title="More options"
@@ -381,183 +421,191 @@ export function TrackRow({ track, index, queue, onPlayOverride, showSimilarBadge
         </div>
       </div>
 
-      {/* Mobile Bottom Sheet */}
-      {bottomSheetOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 md:hidden flex flex-col justify-end"
-          onClick={() => {
-            setBottomSheetOpen(false);
-            setShowMobilePlaylistMenu(false);
-          }}
-        >
+      {/* Mobile Bottom Sheet — portalled to <body> so the persistent player and
+          bottom nav (root-level siblings of this row's stacking context) cannot
+          paint over the options. */}
+      {bottomSheetOpen && mounted && typeof document !== "undefined" &&
+        createPortal(
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="fixed inset-x-0 bottom-0 z-50 bg-[var(--color-neutral-900)] rounded-t-2xl p-4 flex flex-col gap-4 md:hidden text-[var(--color-neutral-50)] shadow-2xl animate-in slide-in-from-bottom duration-200"
+            className="shubhu-track-sheet-backdrop"
+            onClick={() => {
+              setBottomSheetOpen(false);
+              setShowMobilePlaylistMenu(false);
+            }}
           >
-            <div className="flex items-center gap-3 pb-2 border-b border-neutral-700">
-              <img
-                src={getTrackArtworkUrl(track, "hq", mode)}
-                alt={track.title}
-                crossOrigin="anonymous"
-                referrerPolicy="no-referrer"
-                loading="lazy"
-                decoding="async"
-                onError={(e) => {
-                  e.currentTarget.src = getTrackArtworkFallbackUrl(track, "hq", mode);
-                }}
-                className="w-12 h-12 rounded object-cover"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold text-sm truncate">{track.title}</p>
-                <p className="text-xs text-neutral-400 truncate">{track.artist}</p>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Options for ${track.title}`}
+              className="shubhu-track-sheet"
+            >
+              <span className="shubhu-track-sheet-handle" aria-hidden="true" />
+              <div className="flex items-center gap-3 pb-2 border-b border-neutral-700">
+                <img
+                  src={getTrackArtworkUrl(track, "hq", mode)}
+                  alt={track.title}
+                  crossOrigin="anonymous"
+                  referrerPolicy="no-referrer"
+                  loading="lazy"
+                  decoding="async"
+                  onError={(e) => {
+                    e.currentTarget.src = getTrackArtworkFallbackUrl(track, "hq", mode);
+                  }}
+                  className="w-12 h-12 rounded object-cover"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-sm truncate">{track.title}</p>
+                  <p className="text-xs text-neutral-400 truncate">{track.artist}</p>
+                </div>
+                <button
+                  onClick={() => {
+                    setBottomSheetOpen(false);
+                    setShowMobilePlaylistMenu(false);
+                  }}
+                  className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                onClick={() => {
-                  setBottomSheetOpen(false);
-                  setShowMobilePlaylistMenu(false);
-                }}
-                className="p-1 text-neutral-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
 
-            {!showMobilePlaylistMenu ? (
-              <>
-                <button
-                  onClick={handlePlayNext}
-                  className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer"
-                >
-                  <ListStart className="w-5 h-5" />
-                  <span>Play next</span>
-                </button>
-                <button
-                  onClick={handleAddToQueue}
-                  className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer"
-                >
-                  <ListEnd className="w-5 h-5" />
-                  <span>Add to queue</span>
-                </button>
-                <button
-                  onClick={() => setShowMobilePlaylistMenu(true)}
-                  className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer"
-                >
-                  <ListPlus className="w-5 h-5" />
-                  <span>Add to Playlist</span>
-                </button>
-                <div className="sm:hidden space-y-2">
+              {!showMobilePlaylistMenu ? (
+                <>
                   <button
-                    onClick={() => {
-                      void dl.toggle().then((message) => message && closeMenus());
-                    }}
-                    disabled={dl.busy}
-                    className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer disabled:opacity-60"
+                    onClick={handlePlayNext}
+                    className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer"
                   >
-                    {dl.offline ? <DownloadCloud className="w-5 h-5 text-emerald-400" /> : <Download className="w-5 h-5" />}
-                    <span>{dl.label}</span>
+                    <ListStart className="w-5 h-5" />
+                    <span>Play next</span>
                   </button>
-                  {dl.busy && (
-                    <button
-                      onClick={() => dl.cancel()}
-                      className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
-                    >
-                      <X className="w-5 h-5" />
-                      <span>Cancel download</span>
-                    </button>
-                  )}
-                  {dl.status === "failed" && (
-                    <button
-                      onClick={() => dl.retry()}
-                      className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer"
-                    >
-                      <Download className="w-5 h-5" />
-                      <span>Retry download</span>
-                    </button>
-                  )}
-                  {dl.inList && !dl.offline && !dl.busy && (
+                  <button
+                    onClick={handleAddToQueue}
+                    className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer"
+                  >
+                    <ListEnd className="w-5 h-5" />
+                    <span>Add to queue</span>
+                  </button>
+                  <button
+                    onClick={() => setShowMobilePlaylistMenu(true)}
+                    className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer"
+                  >
+                    <ListPlus className="w-5 h-5" />
+                    <span>Add to Playlist</span>
+                  </button>
+                  <div className="sm:hidden space-y-2">
                     <button
                       onClick={() => {
-                        void dl.removeFromList();
-                        closeMenus();
+                        void dl.toggle().then((message) => message && closeMenus());
                       }}
+                      disabled={dl.busy}
+                      className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer disabled:opacity-60"
+                    >
+                      {dl.offline ? <DownloadCloud className="w-5 h-5 text-emerald-400" /> : <Download className="w-5 h-5" />}
+                      <span>{dl.label}</span>
+                    </button>
+                    {dl.busy && (
+                      <button
+                        onClick={() => dl.cancel()}
+                        className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
+                      >
+                        <X className="w-5 h-5" />
+                        <span>Cancel download</span>
+                      </button>
+                    )}
+                    {dl.status === "failed" && (
+                      <button
+                        onClick={() => dl.retry()}
+                        className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer"
+                      >
+                        <Download className="w-5 h-5" />
+                        <span>Retry download</span>
+                      </button>
+                    )}
+                    {dl.inList && !dl.offline && !dl.busy && (
+                      <button
+                        onClick={() => {
+                          void dl.removeFromList();
+                          closeMenus();
+                        }}
+                        className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
+                      >
+                        <Trash2 className="w-5 h-5" />
+                        <span>Remove from downloads</span>
+                      </button>
+                    )}
+                    {dl.error && (
+                      <div className="flex items-start gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                        <span className="flex-1">{dl.error}</span>
+                        <button onClick={dl.clearError} className="p-0.5 cursor-pointer" aria-label="Dismiss error">
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => toggleLike(track)}
+                    className="flex items-center gap-3 text-left shubhu-like-btn py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer"
+                  >
+                    <span className={isLiked ? "text-emerald-500" : ""}>
+                      <AnimatedHeart filled={isLiked} className="w-5 h-5" />
+                    </span>
+                    <span>{isLiked ? "Unlike" : "Like"}</span>
+                  </button>
+                  {playlistId && (
+                    <button
+                      onClick={handleRemoveFromPlaylist}
                       className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
                     >
                       <Trash2 className="w-5 h-5" />
-                      <span>Remove from downloads</span>
+                      <span>Remove from this playlist</span>
                     </button>
                   )}
-                  {dl.error && (
-                    <div className="flex items-start gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-                      <span className="flex-1">{dl.error}</span>
-                      <button onClick={dl.clearError} className="p-0.5 cursor-pointer" aria-label="Dismiss error">
-                        <X className="w-4 h-4" />
-                      </button>
+                  <button
+                    onClick={closeMenus}
+                    className="flex items-center gap-3 text-left py-2 px-1 text-sm text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                    <span>Close</span>
+                  </button>
+                </>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between pb-1">
+                    <p className="text-xs uppercase font-semibold text-neutral-400">Choose Playlist</p>
+                    <button
+                      onClick={() => setShowMobilePlaylistMenu(false)}
+                      className="text-xs text-emerald-400 hover:underline cursor-pointer"
+                    >
+                      Back
+                    </button>
+                  </div>
+                  {playlists.length === 0 ? (
+                    <p className="text-xs text-neutral-400 py-2 italic">No playlists found. Create one first!</p>
+                  ) : (
+                    <div className="max-h-48 overflow-y-auto space-y-1">
+                      {playlists.map((pl) => (
+                        <button
+                          key={pl.id}
+                          onClick={() => handleAddToPlaylist(pl.id)}
+                          className="w-full text-left p-2.5 rounded-lg bg-neutral-800/80 hover:bg-neutral-700 text-sm truncate cursor-pointer"
+                        >
+                          {pl.name}
+                        </button>
+                      ))}
                     </div>
                   )}
-                </div>
-                <button
-                  onClick={() => toggleLike(track)}
-                  className="flex items-center gap-3 text-left shubhu-like-btn py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer"
-                >
-                  <span className={isLiked ? "text-emerald-500" : ""}>
-                    <AnimatedHeart filled={isLiked} className="w-5 h-5" />
-                  </span>
-                  <span>{isLiked ? "Unlike" : "Like"}</span>
-                </button>
-                {playlistId && (
                   <button
-                    onClick={handleRemoveFromPlaylist}
-                    className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
+                    onClick={handleCreatePlaylist}
+                    className="w-full text-left p-2.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-sm text-emerald-400 cursor-pointer"
                   >
-                    <Trash2 className="w-5 h-5" />
-                    <span>Remove from this playlist</span>
-                  </button>
-                )}
-                <button
-                  onClick={closeMenus}
-                  className="flex items-center gap-3 text-left py-2 px-1 text-sm text-neutral-400 hover:text-white cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                  <span>Close</span>
-                </button>
-              </>
-            ) : (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between pb-1">
-                  <p className="text-xs uppercase font-semibold text-neutral-400">Choose Playlist</p>
-                  <button
-                    onClick={() => setShowMobilePlaylistMenu(false)}
-                    className="text-xs text-emerald-400 hover:underline cursor-pointer"
-                  >
-                    Back
+                    + Create new playlist
                   </button>
                 </div>
-                {playlists.length === 0 ? (
-                  <p className="text-xs text-neutral-400 py-2 italic">No playlists found. Create one first!</p>
-                ) : (
-                  <div className="max-h-48 overflow-y-auto space-y-1">
-                    {playlists.map((pl) => (
-                      <button
-                        key={pl.id}
-                        onClick={() => handleAddToPlaylist(pl.id)}
-                        className="w-full text-left p-2.5 rounded-lg bg-neutral-800/80 hover:bg-neutral-700 text-sm truncate cursor-pointer"
-                      >
-                        {pl.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <button
-                  onClick={handleCreatePlaylist}
-                  className="w-full text-left p-2.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-sm text-emerald-400 cursor-pointer"
-                >
-                  + Create new playlist
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

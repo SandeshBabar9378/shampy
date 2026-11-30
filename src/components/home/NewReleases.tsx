@@ -156,7 +156,7 @@ export function NewReleases({ history }: { history: Track[] }) {
                     src={normalizeArtworkUrl(release.thumbnail)}
                     alt={release.title}
                     referrerPolicy="no-referrer"
-                    loading="eager"
+                    loading="lazy"
                     decoding="async"
                     onError={(e) => {
                       e.currentTarget.src = getDefaultArtworkFallbackUrl();

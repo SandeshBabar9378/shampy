@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { fetchNetEaseLyrics } from "@/lib/lyrics/netease";
 
 interface LrclibResult {
   syncedLyrics?: string | null;
@@ -318,7 +319,19 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // c. Kugou synced lyrics
+    // c. NetEase synced lyrics
+    for (const cand of candidates) {
+      tries += 1;
+      const neteaseResult = await fetchNetEaseLyrics(cand.title, cand.artist, targetDuration || undefined);
+      if (neteaseResult?.syncedLyrics) {
+        console.log(`[lyrics] source=netease synced=true tries=${tries}`);
+        const result = jsonFor(neteaseResult);
+        lyricsCache.set(cacheKey, { ...result, expiresAt: now + 7 * 24 * 60 * 60 * 1000 });
+        return NextResponse.json(result);
+      }
+    }
+
+    // d. Kugou synced lyrics
     for (const cand of candidates) {
       tries += 1;
       const query = cand.artist ? `${cand.title} ${cand.artist}`.trim() : cand.title.trim();

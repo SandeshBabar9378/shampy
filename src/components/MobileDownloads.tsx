@@ -109,7 +109,7 @@ function collectionArtwork(collection: DownloadCollectionRecord): string {
   );
 }
 
-export function MobileDownloads({ onBack }: { onBack: () => void }) {
+export function MobileDownloads({ onBack, backLabel = "Back to library" }: { onBack: () => void; backLabel?: string }) {
   const {
     downloads,
     downloadRecords,
@@ -523,7 +523,7 @@ export function MobileDownloads({ onBack }: { onBack: () => void }) {
             className="inline-flex items-center gap-2 text-sm text-neutral-400 hover:text-white cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to library
+            {backLabel}
           </button>
 
           <div className="rounded-2xl border border-emerald-500/20 bg-gradient-to-b from-emerald-500/20 via-neutral-950/60 to-neutral-950/40 p-5">

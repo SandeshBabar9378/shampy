@@ -135,7 +135,7 @@ export function PopularArtists({ history, recents, mostPlayed }: {
                       src={normalizeArtworkUrl(artist.thumbnail)}
                       alt={artist.name}
                       referrerPolicy="no-referrer"
-                      loading="eager"
+                      loading="lazy"
                       decoding="async"
                       onError={(e) => {
                         e.currentTarget.src = getDefaultArtworkFallbackUrl();

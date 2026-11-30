@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  allowedDevOrigins: ['192.168.0.103'], //remove this after testing mobile thing
+  allowedDevOrigins: ['192.168.0.100'], //remove this after testing mobile thing
   images: {
     // Next 16 only allows q=75 by default; the coverflow asks for q=90.
     qualities: [75, 90],

@@ -58,7 +58,7 @@ export function TrendingNow({ history, recents, mostPlayed }: TrendingNowProps) 
                   src={getStableTrackArtworkUrl(track, "hq", mode)}
                   alt={track.title}
                   referrerPolicy="no-referrer"
-                  loading="eager"
+                  loading="lazy"
                   decoding="async"
                   onError={(e) => applyStableArtworkFallback(e.currentTarget)}
                   className={MOBILE_HOME_TOKENS.image}

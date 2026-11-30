@@ -13,16 +13,21 @@
   align-items: flex-end;
   gap: 2.5px;
   height: 26px;
+  isolation: isolate;
 }
 .shubhu-eq::before {
   content: "";
   position: absolute;
-  inset: -7px;
+  inset: -9px -6px -4px;
   border-radius: 9999px;
   background: var(--theme-eq-glow);
+  filter: blur(2px);
   pointer-events: none;
+  z-index: 0;
 }
 .shubhu-eq-bar {
+  position: relative;
+  z-index: 1;
   width: 3.5px;
   border-radius: 2px;
   background: var(--theme-eq-bar);

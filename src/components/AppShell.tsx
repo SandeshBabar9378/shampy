@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Sidebar } from "@/components/Sidebar";
 import { Navbar } from "@/components/Navbar";
@@ -11,6 +11,17 @@ import { CreatePlaylistModal } from "@/components/CreatePlaylistModal";
 import { AppShellContext, type AppShellContextValue } from "@/context/AppShellContext";
 import { usePlayer } from "@/context/PlayerContext";
 import type { Track } from "@/lib/types";
+import {
+  DEFAULT_SHELL_VIEW,
+  DETAIL_FROM_SHELL_KEY,
+  SHELL_NAV_STORAGE_KEY,
+  getBackLabel,
+  parseShellNav,
+  pushView,
+  popView,
+  viewLabel,
+  type ShellNavState,
+} from "@/lib/shellNavigation";
 
 export function AppShell({
   children,
@@ -24,7 +35,15 @@ export function AppShell({
   const pathname = usePathname();
   const { addToPlaylist } = usePlayer();
 
-  const [currentView, setCurrentViewState] = useState<string>("home");
+  // Every shell view keeps its opener on a stack. Back always restores that
+  // opener (Home / Search / Library / Liked / Recent / Downloads / playlist),
+  // never a hard-coded Library. The ref mirrors state so event handlers can
+  // update the stack synchronously without stale closures.
+  const initialNav: ShellNavState = { currentView: DEFAULT_SHELL_VIEW, stack: [] };
+  const navRef = useRef<ShellNavState>(initialNav);
+  const [currentView, setCurrentViewState] = useState<string>(initialNav.currentView);
+  const [viewStack, setViewStack] = useState<string[]>(initialNav.stack);
+  const [navReady, setNavReady] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchSubmitNonce, setSearchSubmitNonce] = useState(0);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -41,11 +60,142 @@ export function AppShell({
     }
   }, []);
 
-  // Shell views live on Home. From a detail route, switch back before applying them.
+  // Restore the navigation memory after hydration (reading it during render
+  // would disagree with the server's "home" markup).
+  useEffect(() => {
+    let restored: ShellNavState = { currentView: DEFAULT_SHELL_VIEW, stack: [] };
+    try {
+      restored = parseShellNav(window.sessionStorage.getItem(SHELL_NAV_STORAGE_KEY));
+    } catch {
+      // Private browsing can block storage; defaults are safe.
+    }
+    // Defer the state update so the effect only synchronises with an external
+    // store (sessionStorage) instead of rendering synchronously inside itself.
+    queueMicrotask(() => {
+      navRef.current = restored;
+      setCurrentViewState(restored.currentView);
+      setViewStack(restored.stack);
+      setNavReady(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!navReady) return;
+    try {
+      window.sessionStorage.setItem(
+        SHELL_NAV_STORAGE_KEY,
+        JSON.stringify({ currentView: navRef.current.currentView, stack: navRef.current.stack }),
+      );
+    } catch {
+      // Storage is an enhancement, not a requirement for navigation.
+    }
+  }, [navReady, currentView, viewStack]);
+
+  // Phone keyboards resize the visual viewport. When they do, the fixed bottom
+  // chrome would otherwise slide up over the search field; mark the document so
+  // CSS can park it at the real bottom until the keyboard goes away. The
+  // baseline is captured while no text field owns focus, so it also works when
+  // the browser resizes the layout viewport instead of just the visual one.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+
+    let baselineHeight = viewport.height;
+    let frame = 0;
+    const clear = () => {
+      document.documentElement.removeAttribute("data-shubhu-keyboard");
+    };
+    const sync = () => {
+      const active = document.activeElement;
+      const isTextInput = active instanceof HTMLElement &&
+        (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
+
+      if (!isTextInput) {
+        baselineHeight = Math.max(baselineHeight, viewport.height);
+        clear();
+        return;
+      }
+
+      const hiddenPixels = Math.max(0, baselineHeight - viewport.height - viewport.offsetTop);
+      if (hiddenPixels > 120) document.documentElement.dataset.shubhuKeyboard = "open";
+      else clear();
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(sync);
+    };
+
+    viewport.addEventListener("resize", schedule);
+    viewport.addEventListener("scroll", schedule);
+    document.addEventListener("focusin", schedule);
+    document.addEventListener("focusout", schedule);
+    window.addEventListener("orientationchange", schedule);
+    sync();
+
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener("resize", schedule);
+      viewport.removeEventListener("scroll", schedule);
+      document.removeEventListener("focusin", schedule);
+      document.removeEventListener("focusout", schedule);
+      window.removeEventListener("orientationchange", schedule);
+      clear();
+    };
+  }, []);
+
+  const applyNav = useCallback((next: ShellNavState) => {
+    navRef.current = next;
+    setCurrentViewState(next.currentView);
+    setViewStack(next.stack);
+  }, []);
+
+  // Shell views all live on Home. Entering one remembers the view we left, even
+  // when the user jumped here from a routed detail page.
   const setCurrentView = useCallback((view: string) => {
-    setCurrentViewState(view);
+    const next = pushView(navRef.current, view);
+    if (next !== navRef.current) applyNav(next);
     if (pathname !== "/") router.push("/");
-  }, [pathname, router]);
+  }, [applyNav, pathname, router]);
+
+  // Back for shell views: pop the stack instead of assuming Library.
+  const goBack = useCallback(() => {
+    applyNav(popView(navRef.current));
+    if (pathname !== "/") router.push("/");
+  }, [applyNav, pathname, router]);
+
+  // A detail route opened from this shell gets a marker. Its Back button then
+  // uses browser history, which returns to the exact shell view (or the detail
+  // page) the user came from. Fresh deep links fall back to Home.
+  const previousPathRef = useRef(pathname);
+  useEffect(() => {
+    try {
+      if (pathname === "/") {
+        window.sessionStorage.removeItem(DETAIL_FROM_SHELL_KEY);
+      } else if (previousPathRef.current !== pathname) {
+        // Any client-side detail navigation (including detail → detail) is
+        // in-app history, so Back can safely follow the browser stack.
+        window.sessionStorage.setItem(DETAIL_FROM_SHELL_KEY, "1");
+      }
+    } catch {
+      // Storage is optional; the fallback still lands on Home.
+    }
+    previousPathRef.current = pathname;
+  }, [pathname]);
+
+  const detailBack = useCallback(() => {
+    let fromShell = false;
+    try {
+      fromShell = window.sessionStorage.getItem(DETAIL_FROM_SHELL_KEY) === "1";
+    } catch {
+      // Fall through to the safe Home landing.
+    }
+    if (fromShell) {
+      router.back();
+      return;
+    }
+    applyNav({ currentView: DEFAULT_SHELL_VIEW, stack: [] });
+    router.push("/");
+  }, [applyNav, router]);
 
   const openProfile = useCallback(() => setIsProfileOpen(true), []);
 
@@ -91,6 +241,10 @@ export function AppShell({
   const contextValue = useMemo<AppShellContextValue>(() => ({
     currentView,
     setCurrentView,
+    goBack,
+    backLabel: getBackLabel({ currentView, stack: viewStack }),
+    detailBack,
+    detailBackLabel: `Back to ${viewLabel(currentView)}`,
     searchQuery,
     setSearchQuery,
     searchSubmitNonce,
@@ -104,6 +258,9 @@ export function AppShell({
   }), [
     currentView,
     setCurrentView,
+    goBack,
+    viewStack,
+    detailBack,
     searchQuery,
     searchSubmitNonce,
     submitSearch,
@@ -115,7 +272,7 @@ export function AppShell({
 
   return (
     <AppShellContext.Provider value={contextValue}>
-      <div data-theme-region="app" className="flex h-[100dvh] w-full overflow-hidden bg-[var(--background)] text-white shubhu-radial-bg">
+      <div data-theme-region="app" className="shubhu-app-shell flex h-[100dvh] w-full overflow-hidden bg-[var(--background)] text-white shubhu-radial-bg">
         <Sidebar
           currentView={currentView}
           onSelectView={setCurrentView}
@@ -124,6 +281,7 @@ export function AppShell({
           collapsed={sidebarCollapsed}
           onToggleCollapsed={() => setSidebarCollapsed((collapsed) => !collapsed)}
           hideDesktop={phoneChromeOnly}
+          hideMobile={phoneChromeOnly}
         />
 
         <div className="relative flex-1 flex flex-col h-full overflow-hidden bg-transparent">
@@ -147,7 +305,7 @@ export function AppShell({
             {children}
           </div>
 
-          <Player embedded hideDesktop={phoneChromeOnly} />
+          <Player embedded hideDesktop={phoneChromeOnly} hideMobile={phoneChromeOnly} />
         </div>
 
         {!phoneChromeOnly && (

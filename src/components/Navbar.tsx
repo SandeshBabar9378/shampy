@@ -1,7 +1,8 @@
 "use client";
 
-import React from "react";
-import { Search } from "lucide-react";
+import React, { useEffect, useRef } from "react";
+import { Search, Settings } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { usePlayer } from "@/context/PlayerContext";
 import { useAppShell } from "@/context/AppShellContext";
 import { ShubhuBrand, ShubhuLogo } from "./ShubhuLogo";
@@ -19,7 +20,20 @@ interface NavbarProps {
 
 export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch, onOpenProfile, onOpenSearch, hideMobile = false }: NavbarProps) {
   const { user } = usePlayer();
-  const { sidebarCollapsed } = useAppShell();
+  const { sidebarCollapsed, currentView } = useAppShell();
+  const router = useRouter();
+  const mobileSearchRef = useRef<HTMLInputElement | null>(null);
+
+  // Focus the phone field without letting the browser scroll the shell under
+  // the sticky header, so opening the keyboard does not shift the layout.
+  useEffect(() => {
+    if (!showSearch || window.matchMedia("(min-width: 640px)").matches) return;
+    const frame = requestAnimationFrame(() => {
+      const input = mobileSearchRef.current;
+      if (input && document.activeElement !== input) input.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [showSearch]);
 
   const handleSearchSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -76,6 +90,7 @@ export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch
         <form onSubmit={handleSearchSubmit} className="sm:hidden flex-1 mx-2">
           <div className="relative w-full">
             <input
+              ref={mobileSearchRef}
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
@@ -87,7 +102,6 @@ export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch
               }}
               placeholder="Search songs, artists, albums…"
               className="shubhu-mobile-search-input w-full py-2 pl-3.5 pr-3 text-sm rounded-full"
-              autoFocus
               autoComplete="off"
               enterKeyHint="search"
               name="global-search-mobile"
@@ -127,8 +141,22 @@ export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch
           </button>
         )}
 
+        {/* Mobile Library: match the Home header's Settings gear in the same
+            top-right slot. Home renders its own header, so this is library-only. */}
+        {!showSearch && currentView === "library" && (
+          <button
+            type="button"
+            onClick={() => router.push("/settings")}
+            className="sm:hidden h-11 w-11 flex items-center justify-center text-white cursor-pointer shubhu-press"
+            title="Settings"
+            aria-label="Settings"
+          >
+            <Settings className="h-[22px] w-[22px]" strokeWidth={1.7} />
+          </button>
+        )}
+
         {/* Mobile: On search page -> show circular search button (submits search).
-            Settings lives in the bottom navigation. */}
+            The gear stays in the Home and Library headers, not here. */}
         {showSearch && (
           <button
             type="button"

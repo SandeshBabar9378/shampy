@@ -12,9 +12,11 @@ interface PlaylistCardProps {
   /** Small visual variant so repeated shelves do not read as identical cards. */
   variant?: number;
   className?: string;
+  /** Compact grid card used in the phone Library, where full-size cards are too big. */
+  compact?: boolean;
 }
 
-export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className = "" }: PlaylistCardProps) {
+export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className = "", compact = false }: PlaylistCardProps) {
   const getPlaylistTrackCount = (playlistId: string): number => {
     if (typeof window === "undefined") return playlist.tracks?.length ?? playlist.trackCount ?? 0;
     try {
@@ -32,9 +34,9 @@ export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className
   return (
     <div
       onClick={onClick}
-      className={`card-variant-${variant % 4} ${className || "w-[160px] sm:w-[172px] md:w-[180px] shrink-0"} group relative flex max-w-none flex-col bg-neutral-900/50 hover:bg-neutral-800/80 p-3.5 rounded-2xl transition-all duration-300 cursor-pointer border border-white/5 hover:border-[var(--theme-accent)]/20 shadow-md hover:shadow-2xl hover:-translate-y-1.5 select-none`}
+      className={`card-variant-${variant % 4} ${className || (compact ? "w-full" : "w-[160px] sm:w-[172px] md:w-[180px] shrink-0")} group relative flex max-w-none flex-col bg-neutral-900/50 hover:bg-neutral-800/80 ${compact ? "p-2.5 rounded-lg sm:p-3.5 sm:rounded-2xl" : "p-3.5 rounded-2xl"} transition-all duration-300 cursor-pointer border border-white/5 hover:border-[var(--theme-accent)]/20 shadow-md hover:shadow-2xl hover:-translate-y-1.5 select-none`}
     >
-      <div className="relative aspect-square w-full rounded-xl overflow-hidden mb-3 bg-neutral-800 shadow-md">
+      <div className={`relative aspect-square w-full overflow-hidden bg-neutral-800 shadow-md ${compact ? "rounded-lg mb-2 sm:rounded-xl sm:mb-3" : "rounded-xl mb-3"}`}>
         <PlaylistCollage
           tracks={playlist.tracks}
           fallbackCoverUrl={playlist.coverUrl}
@@ -47,7 +49,7 @@ export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className
               e.stopPropagation();
               onPlay();
             }}
-            className="absolute bottom-2.5 right-2.5 w-10 h-10 bg-[var(--theme-accent)] rounded-full flex items-center justify-center text-[var(--theme-accent-contrast)] shadow-xl shadow-[0_18px_45px_-20px_rgba(var(--theme-accent-rgb),0.5)] opacity-100 transition-transform duration-300 hover:scale-110 active:scale-95 cursor-pointer"
+            className={`absolute bg-[var(--theme-accent)] rounded-full flex items-center justify-center text-[var(--theme-accent-contrast)] shadow-xl shadow-[0_18px_45px_-20px_rgba(var(--theme-accent-rgb),0.5)] opacity-100 transition-transform duration-300 hover:scale-110 active:scale-95 cursor-pointer ${compact ? "bottom-1.5 right-1.5 w-8 h-8 sm:bottom-2.5 sm:right-2.5 sm:w-10 sm:h-10" : "bottom-2.5 right-2.5 w-10 h-10"}`}
             title="Play Playlist"
           >
             <Play className="w-4 h-4 fill-black ml-0.5" />
@@ -55,10 +57,10 @@ export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className
         )}
       </div>
 
-      <h3 className="font-semibold text-white text-sm truncate mb-0.5 group-hover:text-emerald-400 transition-colors">
+      <h3 className={`font-semibold text-white truncate mb-0.5 group-hover:text-emerald-400 transition-colors ${compact ? "text-[13px] sm:text-sm" : "text-sm"}`}>
         {playlist.name}
       </h3>
-      <p className="text-xs text-neutral-400 truncate">
+      <p className={`text-neutral-400 truncate ${compact ? "text-[11px] sm:text-xs" : "text-xs"}`}>
         {playlist.description || `${trackCount} songs`}
       </p>
     </div>

@@ -20,6 +20,7 @@ import {
   DownloadCloud,
   History,
   Shuffle,
+  ArrowLeft,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -36,8 +37,11 @@ import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
 import { PlaylistCollage } from "@/components/PlaylistCollage";
 import { MobileDownloads } from "@/components/MobileDownloads";
 import { MobileHome } from "@/components/home/MobileHome";
+import { MobileHomeOld } from "@/components/home/MobileHomeOld";
+import { useHomeMode } from "@/hooks/useHomeMode";
 import { TopSongsCoverflow } from "@/components/home/TopSongsCoverflow";
 import { DOWNLOAD_TEST_NOTE } from "@/lib/testDownloadProvider";
+import { readCachedHomeChart, writeCachedHomeChart } from "@/lib/homeChart";
 import { getDefaultArtworkFallbackUrl, getTrackArtworkFallbackUrl, getTrackArtworkUrl, getYouTubeArtworkUrl, normalizeArtworkUrl } from "@/lib/artwork";
 
 const LANGUAGE_PLAYLIST_MAP: Record<string, string[]> = {
@@ -67,11 +71,21 @@ const LANGUAGE_PLAYLIST_MAP: Record<string, string[]> = {
 
 export default function Home() {
   const router = useRouter();
-  const { currentView, setCurrentView, searchQuery, setSearchQuery, searchSubmitNonce, submitSearch, openCreatePlaylist } = useAppShell();
+  const { currentView, setCurrentView, goBack, backLabel, searchQuery, setSearchQuery, searchSubmitNonce, submitSearch, openCreatePlaylist } = useAppShell();
   const { user, playlists, savedPlaylists, likedSongIds, followedArtists, playTrack, playShuffledQueue, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks } = usePlayer();
   const { mode } = useDataMode();
+  const { mode: homeMode } = useHomeMode();
   // Low mode turns off the automatic next-track (Smart Queue) prefetch.
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
+  const [isPhone, setIsPhone] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 639.98px)");
+    const sync = () => setIsPhone(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
 
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [searchArtists, setSearchArtists] = useState<{ name: string; image: string; browseId: string }[]>([]);
@@ -129,39 +143,72 @@ export default function Home() {
     return () => window.removeEventListener("storage", handleStorage);
   }, [user?.username]);
 
-  // Fetch initial home recommendations
+  // Home chart: load one slate and keep it for this session. The search
+  // endpoint is nondeterministic, so re-running this effect used to reload
+  // every cover and visibly reshuffle the desktop carousel. The promise lives
+  // in a ref so a StrictMode remount cannot start a second request.
+  const homeChartLoadRef = useRef<Promise<void> | null>(null);
+  const [homeChartReady, setHomeChartReady] = useState(false);
+
   useEffect(() => {
-    // Read the pre-paint store so the very first request already honours Low.
-    const activeMode = getActiveDataMode();
-    const homeLimit = activeMode === "low" ? 25 : 50;
-    fetch(`/api/search?q=top+hits+india&limit=${homeLimit}&mode=${activeMode}`)
-      .then((res) => res.json())
-      .then((data) => {
-        const rawTracks = Array.isArray(data) ? data : data.tracks || [];
-        if (rawTracks.length > 0) {
-          const mapped: Track[] = rawTracks.map((item: { videoId?: string; id?: string; title: string; artist: string; album?: string; thumbnail?: string; coverUrl?: string; duration?: number; artistId?: string }) => {
-            const vid = item.videoId || (item.id && /^[A-Za-z0-9_-]{11}$/.test(item.id) ? item.id : undefined);
-            const cover = item.thumbnail || item.coverUrl || getYouTubeArtworkUrl(vid, "hq", activeMode) || getDefaultArtworkFallbackUrl();
-            return {
-              id: vid || item.id || String(Math.random()),
-              title: item.title,
-              artist: item.artist,
-              album: item.album || "",
-              coverUrl: cover,
-              duration: item.duration || 180,
-              youtubeId: vid,
-              artistId: item.artistId,
-            };
-          });
-          setHomeTracks(mapped);
-        }
-      })
-      .catch((e) => console.error(e));
-  }, [mode]);
+    // Phone Home uses its own discovery shelves; avoid the desktop chart fetch on mobile.
+    if (isPhone !== false) return;
+    if (!homeChartLoadRef.current) {
+      // Read the pre-paint store so the very first request already honours Low.
+      const activeMode = getActiveDataMode();
+      const cached = readCachedHomeChart(activeMode);
+      if (cached) {
+        // Defer the state update so React's effect-body lint rule and the
+        // compiler stay happy; the skeleton still hides the card swap.
+        queueMicrotask(() => setHomeTracks(cached));
+        homeChartLoadRef.current = Promise.resolve();
+      } else {
+        const homeLimit = activeMode === "low" ? 25 : 50;
+        homeChartLoadRef.current = fetch(`/api/search?q=top+hits+india&limit=${homeLimit}&mode=${activeMode}`)
+          .then((res) => res.json())
+          .then((data) => {
+            type SearchTrackItem = { videoId?: string; id?: string; title: string; artist: string; album?: string; thumbnail?: string; coverUrl?: string; duration?: number; artistId?: string };
+            const rawTracks: SearchTrackItem[] = Array.isArray(data) ? data : data.tracks || [];
+            const mapped = rawTracks
+              .map((item: SearchTrackItem) => {
+                const vid = item.videoId || (item.id && /^[A-Za-z0-9_-]{11}$/.test(item.id) ? item.id : undefined);
+                // No random ids: an unstable key remounts every card and makes
+                // the browser download the same artwork again.
+                if (!vid) return null;
+                const cover = item.thumbnail || item.coverUrl || getYouTubeArtworkUrl(vid, "hq", activeMode) || getDefaultArtworkFallbackUrl();
+                return {
+                  id: vid,
+                  title: item.title,
+                  artist: item.artist,
+                  album: item.album || "",
+                  coverUrl: cover,
+                  duration: item.duration || 180,
+                  youtubeId: vid,
+                  artistId: item.artistId,
+                } as Track;
+              })
+              .filter((track): track is Track => track !== null);
+            if (mapped.length > 0) {
+              setHomeTracks(mapped);
+              writeCachedHomeChart(mapped, activeMode);
+            }
+          })
+          .catch((e) => console.error(e));
+      }
+    }
+    let active = true;
+    void homeChartLoadRef.current.then(() => {
+      if (active) setHomeChartReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isPhone]);
 
   // Fetch Community Playlists for Home. Aggregates several recent/liked tracks
   // so one song cannot decide the whole row; falls back to the broad default.
   useEffect(() => {
+    if (isPhone !== false) return;
     const activeMode = getActiveDataMode();
     let query = "hindi playlist";
     try {
@@ -195,7 +242,7 @@ export default function Home() {
         }
       })
       .catch(() => {});
-  }, [recentlyPlayed, likedTracks, mode]);
+  }, [recentlyPlayed, likedTracks, mode, isPhone]);
 
   // Fetch full liked songs when liked view is opened
   useEffect(() => {
@@ -360,6 +407,7 @@ export default function Home() {
   //   most  -> real play counts from song_stats
   //   for-you -> overall-taste slate (no seed-track bias)
   useEffect(() => {
+    if (isPhone !== false) return;
     const userId = user?.id;
     const activeMode = getActiveDataMode();
     let cancelled = false;
@@ -402,7 +450,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, mode]);
+  }, [user?.id, mode, isPhone]);
 
   useEffect(() => {
     if (!shareNotice) return;
@@ -587,7 +635,9 @@ export default function Home() {
     if (!window.confirm(`Delete "${activeCustomPlaylist.name}"? This cannot be undone.`)) return;
     await deletePlaylist(activeCustomPlaylist.id);
     setPlaylistMenuOpen(false);
-    setCurrentView("library");
+    // Return to whatever opened the playlist; the deleted view must not stay
+    // on the back stack.
+    goBack();
   };
 
   // Step 2 & 3: Smart recommendations calculation
@@ -677,9 +727,11 @@ export default function Home() {
           {/* ===================== HOME VIEW ===================== */}
           {currentView === "home" && (
             <>
-              {/* Phone-only Home rebuild; desktop keeps the existing layout. */}
+              {/* Phone-only Home: the saved Old/New preference picks the
+                  committed legacy layout or the current rebuild. Desktop is
+                  unaffected and keeps the existing layout. */}
               <div className="sm:hidden">
-                <MobileHome />
+                {homeMode === "old" ? <MobileHomeOld /> : <MobileHome />}
               </div>
               <div className="wrap hidden sm:block space-y-6 sm:space-y-8 animate-in fade-in duration-200">
               {/* Header Greeting */}
@@ -719,8 +771,16 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Top songs coverflow — desktop only (md and up) */}
-                {displayHomeTracks.length > 0 && (
+                {/* Top songs coverflow — desktop only (md and up). It waits for
+                    the cached/loaded chart so the same nine cards are painted
+                    once instead of a curated set being swapped out later. */}
+                {!homeChartReady && (
+                  <div
+                    aria-hidden="true"
+                    className="hidden h-[552px] rounded-[28px] border border-white/[0.06] theme-dark-surface md:block mb-4 sm:mb-8 animate-pulse"
+                  />
+                )}
+                {homeChartReady && displayHomeTracks.length > 0 && (
                   <TopSongsCoverflow tracks={displayHomeTracks.slice(0, 9)} className="mb-4 sm:mb-8" />
                 )}
 
@@ -1352,13 +1412,13 @@ export default function Home() {
                 searchArtists.length === 0 &&
                 searchAlbums.length === 0 &&
                 searchPlaylists.length === 0 && (
-                <div className="space-y-8">
+                <div className="space-y-7">
                   {/* Browse by mood */}
                   <div>
-                    <h2 className="font-display text-2xl font-bold text-white mb-4">
+                    <h2 className="font-display text-xl sm:text-2xl font-bold text-white mb-3 sm:mb-4">
                       Browse by Mood
                     </h2>
-                    <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-3 scrollbar-hide">
+                    <div className="-mx-4 sm:mx-0 px-4 sm:px-0 flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-proximity scroll-pl-4 sm:scroll-pl-0 pb-2 sm:pb-3 scrollbar-hide">
                       {[
                         { name: "Chill", query: "chill lofi hits", color: "var(--home-mood-1)" },
                         { name: "Romantic", query: "romantic hindi songs", color: "var(--home-mood-2)" },
@@ -1373,20 +1433,28 @@ export default function Home() {
                           key={mood.name}
                           onClick={() => submitSearch(mood.query)}
                           style={{ backgroundImage: mood.color }}
-                          className="theme-dark-surface p-4 sm:p-6 rounded-2xl text-left cursor-pointer transition-all hover:scale-105 active:scale-95 shadow-xl border border-white/10 group"
+                          className="theme-dark-surface group relative shrink-0 snap-start w-[152px] sm:w-[190px] h-[104px] sm:h-[136px] p-3.5 sm:p-5 rounded-2xl text-left cursor-pointer transition-transform duration-300 hover:scale-[1.03] active:scale-95 shadow-lg hover:shadow-xl border border-white/10 overflow-hidden"
                         >
-                          <span className="font-display font-bold text-base sm:text-lg text-white block">
-                            {mood.name}
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/10 via-transparent to-black/25"
+                          />
+                          <span className="absolute inset-0 flex flex-col justify-end p-3.5 sm:p-5">
+                            <span className="block font-display font-bold text-[15px] sm:text-lg text-white leading-tight pr-2">
+                              {mood.name}
+                            </span>
+                            <span className="block mt-0.5 sm:mt-1 text-[10.5px] sm:text-xs text-white/65">
+                              Tap to explore
+                            </span>
                           </span>
-                          <span className="text-[11px] sm:text-xs text-white/70 block mt-1">Tap to explore</span>
                         </button>
                       ))}
                     </div>
                   </div>
 
                   <div>
-                    <h2 className="font-display text-xl font-bold text-white mb-4">Browse All Categories</h2>
-                    <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-3 scrollbar-hide">
+                    <h2 className="font-display text-xl sm:text-2xl font-bold text-white mb-3 sm:mb-4">Browse All Categories</h2>
+                    <div className="-mx-4 sm:mx-0 px-4 sm:px-0 flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-proximity scroll-pl-4 sm:scroll-pl-0 pb-2 sm:pb-3 scrollbar-hide">
                       {FEATURED_PLAYLISTS.map((pl, i) => {
                         const colors = [
                           "var(--home-category-1)",
@@ -1401,9 +1469,13 @@ export default function Home() {
                             key={pl.id}
                             onClick={() => router.push(`/playlist/${pl.playlistId}`)}
                             style={{ backgroundImage: colors[i % colors.length] }}
-                            className="theme-dark-surface aspect-square p-3 sm:p-4 rounded-xl flex flex-col justify-between cursor-pointer hover:scale-102 transition-all shadow-lg overflow-hidden relative group"
+                            className="theme-dark-surface group relative shrink-0 snap-start w-[140px] sm:w-[172px] aspect-square p-3 sm:p-4 rounded-xl cursor-pointer transition-transform duration-300 hover:scale-[1.03] active:scale-95 shadow-lg overflow-hidden"
                           >
-                            <span className="font-bold text-[13px] sm:text-lg text-white leading-snug break-words">
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/10 via-transparent to-black/25"
+                            />
+                            <span className="relative z-10 line-clamp-2 block font-bold text-[13px] sm:text-[15px] text-white leading-snug">
                               {pl.name}
                             </span>
                             <img
@@ -1418,7 +1490,7 @@ export default function Home() {
                               onError={(e) => {
                                 e.currentTarget.src = getDefaultArtworkFallbackUrl();
                               }}
-                              className="w-14 h-14 sm:w-16 sm:h-16 rounded-md object-cover absolute -bottom-2 -right-2 shadow-2xl rotate-15 group-hover:rotate-0 group-hover:scale-110 transition-all duration-300"
+                              className="absolute -bottom-2 -right-2 w-[58px] h-[58px] sm:w-20 sm:h-20 rounded-md object-cover shadow-2xl rotate-[18deg] group-hover:rotate-0 group-hover:scale-110 transition-all duration-300"
                             />
                           </div>
                         );
@@ -1433,6 +1505,14 @@ export default function Home() {
           {/* ===================== LIKED SONGS VIEW ===================== */}
           {currentView === "liked" && (
             <div className="space-y-6 animate-in fade-in duration-200">
+              <button
+                onClick={() => goBack()}
+                className="sm:hidden inline-flex items-center gap-2 text-sm text-neutral-400 hover:text-white cursor-pointer mb-3"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                {backLabel}
+              </button>
+
               {/* Spotify-style large purple gradient banner */}
               <div
                 style={{
@@ -1506,30 +1586,92 @@ export default function Home() {
           {/* ===================== DOWNLOADS VIEW (MOBILE ONLY) ===================== */}
           {currentView === "downloads" && (
             <div className="sm:hidden">
-              <MobileDownloads onBack={() => setCurrentView("library")} />
+              <MobileDownloads onBack={goBack} backLabel={backLabel} />
             </div>
           )}
 
           {/* ===================== RECENT PLAYED VIEW ===================== */}
           {currentView === "recent" && (
-            <div className="space-y-4 animate-in fade-in duration-200">
-              <div className="flex items-center gap-2">
+            <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-200">
+              <button
+                onClick={() => goBack()}
+                className="sm:hidden inline-flex items-center gap-2 text-sm text-neutral-400 hover:text-white cursor-pointer mb-3"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                {backLabel}
+              </button>
+
+              {/* Mobile: Spotify-style gradient banner, matching Liked Songs */}
+              <div
+                style={{
+                  background: `linear-gradient(
+                    180deg,
+                    var(--theme-accent-strong) 0%,
+                    var(--theme-accent) 40%,
+                    var(--color-neutral-950) 100%
+                  )`,
+                }}
+                className="theme-dark-surface sm:hidden flex flex-col items-center gap-6 p-6 rounded-3xl border border-white/10 shadow-2xl transition-all"
+              >
+                <div className="w-40 h-40 rounded-lg bg-white/20 backdrop-blur-md shadow-2xl flex items-center justify-center shrink-0 border border-white/20">
+                  <History className="w-24 h-24 text-white" />
+                </div>
+                <div className="text-center flex-1 min-w-0">
+                  <p className="text-xs uppercase font-bold tracking-wider text-emerald-200">PLAYLIST</p>
+                  <h1 className="text-4xl font-black text-white mt-1 mb-3 tracking-tight">Recently Played</h1>
+                  <p className="text-sm text-neutral-300 flex items-center justify-center gap-2">
+                    <span className="font-semibold text-white">{user?.username || "You"}</span>
+                    <span>{"\u2022"}</span>
+                    <span>{mounted ? recentlyPlayed.length : 0} songs</span>
+                  </p>
+                </div>
+              </div>
+
+              {/* Desktop header stays compact */}
+              <div className="hidden sm:flex items-center gap-2">
                 <History className="w-5 h-5 text-[var(--theme-icon)]" />
                 <h1 className="text-2xl font-extrabold text-white tracking-tight">Recent Played</h1>
               </div>
-              {recentlyPlayed.length === 0 ? (
-                <div className="py-16 text-center text-neutral-500">
-                  <History className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                  <p className="text-base font-semibold text-neutral-300">Nothing here yet</p>
-                  <p className="text-xs text-neutral-500 mt-1">Play something to see it here.</p>
-                </div>
-              ) : (
-                <div className="bg-neutral-950/40 rounded-2xl border border-neutral-900/60 p-2 divide-y divide-neutral-900">
-                  {recentlyPlayed.map((track, i) => (
-                    <TrackRow key={track.id} track={track} index={i} queue={recentlyPlayed} />
-                  ))}
+
+              {/* Mobile action row: green Play button + shuffle, as on Liked Songs */}
+              {recentlyPlayed.length > 0 && (
+                <div className="flex items-center gap-4 sm:hidden">
+                  <button
+                    onClick={() => playTrack(recentlyPlayed[0], recentlyPlayed, playOptions)}
+                    className="w-14 h-14 rounded-full bg-[var(--theme-accent)] text-[var(--theme-accent-contrast)] flex items-center justify-center hover:scale-105 active:scale-95 transition-all shadow-xl shadow-[0_18px_45px_-20px_rgba(var(--theme-accent-rgb),0.5)] cursor-pointer"
+                    title="Play recently played songs"
+                  >
+                    <Play className="w-6 h-6 fill-black ml-0.5" />
+                  </button>
+                  <button
+                    onClick={() => void playShuffledQueue(recentlyPlayed)}
+                    aria-pressed={isShuffle}
+                    aria-label="Shuffle Recently Played"
+                    className={`w-11 h-11 rounded-full border flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer ${
+                      isShuffle
+                        ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-300 shadow-lg shadow-emerald-500/10"
+                        : "border-white/10 bg-neutral-900 text-neutral-300 hover:text-white hover:border-white/20"
+                    }`}
+                    title={isShuffle ? "Shuffle is on" : "Shuffle Recently Played"}
+                  >
+                    <AnimatedShuffle active={isShuffle} className="w-5 h-5" />
+                  </button>
                 </div>
               )}
+
+              <div className="bg-neutral-950/40 rounded-2xl border border-neutral-900/60 p-2 divide-y divide-neutral-900">
+                {recentlyPlayed.length === 0 ? (
+                  <div className="py-20 sm:py-16 text-center text-neutral-500">
+                    <History className="w-20 h-20 sm:w-12 sm:h-12 mx-auto mb-4 sm:mb-3 opacity-40 sm:opacity-30 text-neutral-400" />
+                    <p className="text-lg sm:text-base font-bold sm:font-semibold text-white sm:text-neutral-300">Nothing here yet</p>
+                    <p className="text-xs text-neutral-400 sm:text-neutral-500 mt-1.5 sm:mt-1">Play a song to see it here.</p>
+                  </div>
+                ) : (
+                  recentlyPlayed.map((track, i) => (
+                    <TrackRow key={track.id} track={track} index={i} queue={recentlyPlayed} />
+                  ))
+                )}
+              </div>
             </div>
           )}
 
@@ -1547,42 +1689,67 @@ export default function Home() {
                 </button>
               </div>
 
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3 sm:gap-4">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4">
                 {/* Liked Songs Card - Equal size to PlaylistCard */}
                 <div
                   onClick={() => setCurrentView("liked")}
-                  className="group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-4 rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105"
+                  className="group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105"
                 >
-                  <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-4 shubhu-home-gradient flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300" style={{ "--home-gradient": "var(--home-category-1)" } as React.CSSProperties}>
-                    <Heart className="w-16 h-16 text-white fill-white shadow-xl" />
+                  <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 shubhu-home-gradient flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300" style={{ "--home-gradient": "var(--home-category-1)" } as React.CSSProperties}>
+                    <Heart className="w-10 h-10 sm:w-16 sm:h-16 text-white fill-white shadow-xl" />
                   </div>
-                  <h3 className="font-semibold text-white text-base truncate mb-1">
+                  <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">
                     Liked Songs
                   </h3>
-                  <p className="text-xs text-neutral-400 truncate">
+                  <p className="text-[11px] sm:text-xs text-neutral-400 truncate">
                     {mounted ? likedSongIds.size : 0} songs
+                  </p>
+                </div>
+
+                {/* Recently Played Card — mobile Library only */}
+                <div
+                  onClick={() => setCurrentView("recent")}
+                  className="sm:hidden group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105"
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setCurrentView("recent");
+                    }
+                  }}
+                  aria-label="Recently Played"
+                >
+                  <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 shubhu-home-gradient flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300" style={{ "--home-gradient": "var(--home-category-3)" } as React.CSSProperties}>
+                    <History className="w-10 h-10 sm:w-16 sm:h-16 text-white shadow-xl" />
+                  </div>
+                  <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">
+                    Recently Played
+                  </h3>
+                  <p className="text-[11px] sm:text-xs text-neutral-400 truncate">
+                    {mounted ? recentlyPlayed.length : 0} songs
                   </p>
                 </div>
 
                 {/* Downloads Card â€” mobile Library only */}
                 <div
                   onClick={() => setCurrentView("downloads")}
-                  className="sm:hidden group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-4 rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105"
+                  className="sm:hidden group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105"
                 >
-                  <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-4 bg-gradient-to-br from-emerald-700 to-teal-400 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300">
-                    <Download className="w-16 h-16 text-white shadow-xl" />
+                  <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 bg-gradient-to-br from-emerald-700 to-teal-400 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300">
+                    <Download className="w-10 h-10 sm:w-16 sm:h-16 text-white shadow-xl" />
                   </div>
-                  <h3 className="font-semibold text-white text-base truncate mb-1">Downloads</h3>
-                  <p className="text-xs text-neutral-400 truncate">{mounted ? downloads.length : 0} songs</p>
+                  <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">Downloads</h3>
+                  <p className="text-[11px] sm:text-xs text-neutral-400 truncate">{mounted ? downloads.length : 0} songs</p>
                 </div>
 
                 {/* Temporary Download Test Playlist â€” mobile Library only */}
                 {mounted && downloadTestPlaylistVisible && (
                   <div
                     onClick={() => router.push(`/playlist/${downloadTestPlaylist.id}`)}
-                    className="sm:hidden group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-4 rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-amber-400/30 hover:border-amber-300/60 shadow-sm hover:shadow-xl hover:scale-105"
+                    className="sm:hidden group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-amber-400/30 hover:border-amber-300/60 shadow-sm hover:shadow-xl hover:scale-105"
                   >
-                    <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-4 bg-neutral-800 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300">
+                    <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 bg-neutral-800 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300">
                       <img
                         src={downloadTestPlaylist.coverUrl || getDefaultArtworkFallbackUrl()}
                         alt={downloadTestPlaylist.name}
@@ -1594,10 +1761,10 @@ export default function Home() {
                         TEST
                       </span>
                     </div>
-                    <h3 className="font-semibold text-white text-base truncate mb-1">
+                    <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">
                       {downloadTestPlaylist.name}
                     </h3>
-                    <p className="text-xs text-amber-200/80 truncate">
+                    <p className="text-[11px] sm:text-xs text-amber-200/80 truncate">
                       Temporary â€¢ {downloadTestPlaylist.tracks?.length || 0} songs
                     </p>
                     <p className="sr-only">{DOWNLOAD_TEST_NOTE}</p>
@@ -1609,6 +1776,7 @@ export default function Home() {
                   <PlaylistCard
                     key={pl.id}
                     playlist={pl}
+                    compact
                     onClick={() => setCurrentView(`playlist:${pl.id}`)}
                     onPlay={
                       pl.tracks && pl.tracks.length > 0
@@ -1629,6 +1797,7 @@ export default function Home() {
                       trackCount: sp.trackCount,
                     }}
                     onClick={() => router.push(`/playlist/${sp.id}`)}
+                    compact
                   />
                 ))}
               </div>
@@ -1683,6 +1852,14 @@ export default function Home() {
           {/* ===================== CUSTOM PLAYLIST VIEW ===================== */}
           {activeCustomPlaylist && (
             <div className="space-y-6 animate-in fade-in duration-200">
+              <button
+                onClick={() => goBack()}
+                className="sm:hidden inline-flex items-center gap-2 text-sm text-neutral-400 hover:text-white cursor-pointer mb-3"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                {backLabel}
+              </button>
+
               {/* Playlist Header with dynamic dominant color gradient to #121212 */}
               <div
                 style={{

@@ -6,6 +6,14 @@ import type { Track } from "@/lib/types";
 export interface AppShellContextValue {
   currentView: string;
   setCurrentView: (view: string) => void;
+  /** Return from a shell view (Liked / Recent / Downloads / local playlist) to its opener. */
+  goBack: () => void;
+  /** Label for that back control, e.g. "Back to Home". */
+  backLabel: string;
+  /** Back control for routed detail pages (playlist / album / artist). */
+  detailBack: () => void;
+  /** Origin-aware label for the routed detail back control. */
+  detailBackLabel: string;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   searchSubmitNonce: number;

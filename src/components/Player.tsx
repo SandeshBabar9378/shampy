@@ -2,9 +2,10 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
-  SkipBack, SkipForward, Volume2, VolumeX,
+  Pause, Play, SkipBack, SkipForward, Volume2, VolumeX,
   Loader2, Mic2, Moon, ListMusic, Maximize2
 } from "lucide-react";
+import { CHALEYA_TRACK } from "@/lib/musicProvider";
 import { usePlayer } from "@/context/PlayerContext";
 import { useAppShell } from "@/context/AppShellContext";
 import { useDominantColor } from "@/hooks/useDominantColor";
@@ -36,18 +37,84 @@ function formatTime(seconds: number): string {
   return `${m}:${s < 10 ? "0" : ""}${s}`;
 }
 
+/** The phone mini player that floats above the bottom dock. */
+function MobileMiniBar({
+  cover,
+  title,
+  artist,
+  isPlaying,
+  onOpen,
+  onToggle,
+  onNext,
+}: {
+  cover: string;
+  title: string;
+  artist: string;
+  isPlaying: boolean;
+  onOpen: () => void;
+  onToggle: () => void;
+  onNext: () => void;
+}) {
+  return (
+    <div className="shubhu-mobile-mini-bar flex items-center gap-3 rounded-[18px] px-2.5 py-2">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={cover}
+        alt=""
+        crossOrigin="anonymous"
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        decoding="async"
+        onError={(event) => applyStableArtworkFallback(event.currentTarget)}
+        onClick={onOpen}
+        className="h-[46px] w-[46px] shrink-0 cursor-pointer rounded-[11px] object-cover"
+      />
+      <button
+        type="button"
+        onClick={onOpen}
+        className="min-w-0 flex-1 cursor-pointer text-left"
+      >
+        <p className="truncate text-[13.5px] font-semibold leading-tight text-white">{title}</p>
+        <p className="mt-0.5 truncate text-[11px] leading-tight text-[var(--color-neutral-400)]">{artist}</p>
+      </button>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-label={isPlaying ? "Pause" : "Play"}
+        className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center text-white shubhu-press"
+      >
+        {isPlaying ? (
+          <Pause className="h-[18px] w-[18px] fill-current" strokeWidth={1.5} />
+        ) : (
+          <Play className="ml-0.5 h-[18px] w-[18px] fill-current" strokeWidth={1.5} />
+        )}
+      </button>
+      <button
+        type="button"
+        onClick={onNext}
+        aria-label="Next"
+        className="mr-1 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center text-white shubhu-press"
+      >
+        <SkipForward className="h-[18px] w-[18px] fill-current" />
+      </button>
+    </div>
+  );
+}
+
 interface PlayerProps {
   /** Home renders the bar inside the center region with equal side gutters. */
   embedded?: boolean;
-  /** /settings keeps only the phone mini-player; desktop chrome stays untouched. */
+  /** /settings drops the desktop footer; the phone chrome is controlled by hideMobile. */
   hideDesktop?: boolean;
+  /** /settings drops the phone mini-player and expanded player as well. */
+  hideMobile?: boolean;
 }
 
-export function Player({ embedded = false, hideDesktop = false }: PlayerProps) {
+export function Player({ embedded = false, hideDesktop = false, hideMobile = false }: PlayerProps) {
   const {
     currentTrack, isPlaying, currentTime, duration,
     volume, isMuted, isShuffle, isRepeat, isResolving,
-    likedSongIds, togglePlay, nextTrack, prevTrack,
+    likedSongIds, togglePlay, playTrack, nextTrack, prevTrack,
     seek, setVolume, toggleMute, toggleShuffle, toggleRepeat, toggleLike,
     mobileExpanded, setMobileExpanded, playlists, addToPlaylist,
     sleepEndsAt, sleepRemainingSeconds, sleepAtEndOfSong, sleepTimerNotice,
@@ -107,7 +174,7 @@ export function Player({ embedded = false, hideDesktop = false }: PlayerProps) {
   // If either panel closes, drop the popup state so it can't reappear later
   // without a fresh icon click when both panels are open again.
   useEffect(() => {
-    if (!bothSidebarsOpen) setIsVolumeOpen(false);
+    if (!bothSidebarsOpen) queueMicrotask(() => setIsVolumeOpen(false));
   }, [bothSidebarsOpen]);
 
   const cover = getTrackArtworkUrl(currentTrack, "hq", mode);
@@ -123,7 +190,24 @@ export function Player({ embedded = false, hideDesktop = false }: PlayerProps) {
     ? "absolute bottom-3 left-3 right-3"
     : "fixed bottom-3 left-4 right-4";
 
-  if (!currentTrack) return null;
+  // Before the first play the phone still shows a real, resumable song in the
+  // mini bar. Desktop keeps its empty footer exactly as before.
+  if (!currentTrack) {
+    if (hideMobile) return null;
+    return (
+      <div className="shubhu-mobile-mini-dock sm:hidden fixed left-3 right-3 z-40">
+        <MobileMiniBar
+          cover={getStableTrackArtworkUrl(CHALEYA_TRACK, "hq", mode)}
+          title={CHALEYA_TRACK.title}
+          artist={CHALEYA_TRACK.artist}
+          isPlaying={false}
+          onOpen={() => void playTrack(CHALEYA_TRACK)}
+          onToggle={() => void playTrack(CHALEYA_TRACK)}
+          onNext={nextTrack}
+        />
+      </div>
+    );
+  }
 
   const isLiked = likedSongIds.has(currentTrack.id);
   const sleepTimerRunning = sleepEndsAt !== null || sleepAtEndOfSong;
@@ -225,7 +309,7 @@ export function Player({ embedded = false, hideDesktop = false }: PlayerProps) {
               onClick={toggleShuffle}
               title={isShuffle ? "Shuffle on" : "Shuffle off"}
               aria-pressed={isShuffle}
-              className={`relative cursor-pointer transition-colors active:scale-90 ${
+              className={`shubhu-icon-toggle relative cursor-pointer transition-colors active:scale-90 ${
                 isShuffle ? "text-emerald-400" : "text-white hover:text-white/80"
               }`}
             >
@@ -260,7 +344,7 @@ export function Player({ embedded = false, hideDesktop = false }: PlayerProps) {
               onClick={toggleRepeat}
               title={isRepeat ? "Repeat on" : "Repeat off"}
               aria-pressed={isRepeat}
-              className={`relative cursor-pointer transition-colors active:scale-90 ${
+              className={`shubhu-icon-toggle relative cursor-pointer transition-colors active:scale-90 ${
                 isRepeat ? "text-emerald-400" : "text-white hover:text-white/80"
               }`}
             >
@@ -474,7 +558,7 @@ export function Player({ embedded = false, hideDesktop = false }: PlayerProps) {
       </footer>
 
       {/* Transient sleep timer notice — visible on both desktop and mobile */}
-      {sleepTimerNotice && (
+      {!hideMobile && sleepTimerNotice && (
         <div className="fixed bottom-28 left-1/2 z-50 -translate-x-1/2 rounded-full border border-neutral-700 bg-neutral-900 px-4 py-2 text-xs text-white shadow-2xl pointer-events-none">
           {sleepTimerNotice}
         </div>
@@ -485,56 +569,39 @@ export function Player({ embedded = false, hideDesktop = false }: PlayerProps) {
           The full-screen player is a separate isolated component so the
           desktop footer and NowPlayingFullscreen remain untouched.
       ══════════════════════════════════════════════════════════════════════ */}
-      <div
-        className={`sm:hidden fixed bottom-[72px] left-0 right-0 z-40 px-3 pb-1 shubhu-ui-controls ${
-          mobileExpanded ? "pointer-events-none" : ""
-        }`}
-      >
-        {!mobileExpanded && (
-          <div className="shubhu-mini-player flex items-center gap-3 rounded-2xl border px-3 py-2.5 shadow-2xl backdrop-blur-xl">
-            <img
-              src={mobileCover}
-              alt={currentTrack.title}
-              crossOrigin="anonymous"
-              referrerPolicy="no-referrer"
-              loading="lazy"
-              decoding="async"
-              onError={(e) => applyStableArtworkFallback(e.currentTarget)}
-              onClick={() => setMobileExpanded(true)}
-              className="w-10 h-10 rounded-lg object-cover shrink-0 cursor-pointer"
+      {!hideMobile && (
+        <div
+          className={`shubhu-mobile-mini-dock sm:hidden fixed left-3 right-3 z-40 ${
+            mobileExpanded ? "pointer-events-none" : ""
+          }`}
+        >
+          {!mobileExpanded && (
+            <MobileMiniBar
+              cover={mobileCover}
+              title={currentTrack.title}
+              artist={currentTrack.artist}
+              isPlaying={isPlaying}
+              onOpen={() => setMobileExpanded(true)}
+              onToggle={togglePlay}
+              onNext={nextTrack}
             />
-            <div className="flex-1 min-w-0 cursor-pointer" onClick={() => setMobileExpanded(true)}>
-              {isPlaying ? (
-                <p className="text-sm font-semibold text-white truncate">{currentTrack.title}</p>
-              ) : (
-                <p className="shubhu-text-muted text-sm font-medium truncate">Currently Playing...</p>
-              )}
-            </div>
-            <button
-              onClick={togglePlay}
-              aria-label={isPlaying ? "Pause" : "Play"}
-              className="w-8 h-8 flex items-center justify-center text-white shrink-0 cursor-pointer shubhu-press"
-            >
-              <AnimatedPlayPause playing={isPlaying} className="w-5 h-5 text-[var(--color-white)]" />
-            </button>
-            <button onClick={nextTrack} aria-label="Next" className="text-[var(--color-white)] cursor-pointer p-1 shubhu-press">
-              <SkipForward className="w-5 h-5 fill-current" />
-            </button>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
-      {mobileExpanded && (
+      {!hideMobile && mobileExpanded && (
         <div className="sm:hidden">
           <MobilePlayer onClose={() => setMobileExpanded(false)} />
         </div>
       )}
 
       {/* Full-Screen Now Playing Overlay */}
-      <NowPlayingFullscreen
-        isOpen={showNowPlaying}
-        onClose={() => setShowNowPlaying(false)}
-      />
+      {!hideMobile && (
+        <NowPlayingFullscreen
+          isOpen={showNowPlaying}
+          onClose={() => setShowNowPlaying(false)}
+        />
+      )}
     </>
   );
 }

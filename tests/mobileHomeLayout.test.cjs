@@ -65,3 +65,36 @@ test("MobileHome has unified bottom padding wrapper and horizontal row token", (
   assert.doesNotMatch(code, /pb-56/, "MobileHome should not have hardcoded pb-56 empty block");
   assert.match(code, /MOBILE_HOME_TOKENS\.horizontalRow/, "Made for you uses horizontalRow token");
 });
+
+test("new mobile Home includes every requested discovery shelf", () => {
+  const code = fs.readFileSync(MOBILE_HOME_PATH, "utf8");
+  for (const name of [
+    "RecentlyPlayed",
+    "OnRepeat",
+    "CommunityPlaylists",
+    "NewReleases",
+    "TrendingNow",
+    "PopularArtists",
+  ]) {
+    assert.match(code, new RegExp(`import \\{ ${name} \\}`), `${name} is imported by the new Home`);
+    assert.match(code, new RegExp(`<${name}\\b`), `${name} is rendered by the new Home`);
+  }
+});
+
+test("phone surfaces follow the active theme instead of hardcoded violet", () => {
+  const home = fs.readFileSync(MOBILE_HOME_PATH, "utf8");
+  assert.doesNotMatch(
+    home,
+    /#(?:b9a3f5|a999c9|b7a8d6|d9c9ff|211632)\b/i,
+    "Mobile Home must not paint its own violet palette",
+  );
+  assert.match(home, /var\(--theme-accent\)/, "Accent controls use the theme accent");
+
+  const css = fs.readFileSync(path.join(ROOT_DIR, "src/app/globals.css"), "utf8");
+  const dockStart = css.indexOf(".shubhu-glow-dock");
+  const dockEnd = css.indexOf(".shubhu-app-header", dockStart);
+  assert.ok(dockStart >= 0 && dockEnd > dockStart, "Phone dock rules exist");
+  const dockCss = css.slice(dockStart, dockEnd);
+  assert.match(dockCss, /var\(--mobile-nav-bg\)/, "Dock background follows the theme");
+  assert.doesNotMatch(dockCss, /rgba\(167,\s*139,\s*250/, "No hardcoded violet dock border");
+});

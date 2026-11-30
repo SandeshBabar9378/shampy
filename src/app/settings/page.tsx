@@ -21,12 +21,14 @@ import {
   Share,
   PlusSquare,
   Gauge,
+  Layers,
   type LucideIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { usePlayer } from "@/context/PlayerContext";
 import { useTheme, type ThemeId } from "@/context/ThemeContext";
 import { useDataMode } from "@/hooks/useDataMode";
+import { useHomeMode } from "@/hooks/useHomeMode";
 import { AVATAR_OPTIONS } from "@/lib/avatars";
 import { AccountSection } from "@/components/AccountSection";
 import { InstallAppCard } from "@/components/InstallAppCard";
@@ -60,6 +62,13 @@ const NAV: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "profile", label: "Your profile", icon: Sparkles },
 ];
 
+// Home layout lives only in the phone layout, so its jump link is mobile-only.
+const MOBILE_NAV: typeof NAV = [
+  ...NAV.slice(0, 3),
+  { id: "home-layout", label: "Home layout", icon: Layers },
+  ...NAV.slice(3),
+];
+
 const DATA_MODE_OPTIONS: {
   id: "low" | "high";
   name: string;
@@ -74,6 +83,23 @@ const DATA_MODE_OPTIONS: {
     id: "high",
     name: "High (full quality)",
     description: "Best artwork and full results",
+  },
+];
+
+const HOME_MODE_OPTIONS: {
+  id: "old" | "new";
+  name: string;
+  description: string;
+}[] = [
+  {
+    id: "old",
+    name: "Old",
+    description: "The earlier Home layout",
+  },
+  {
+    id: "new",
+    name: "New",
+    description: "The Home layout you see today",
   },
 ];
 
@@ -149,6 +175,7 @@ export default function SettingsPage() {
   const { user, updateUser } = usePlayer();
   const { theme, setTheme } = useTheme();
   const { mode, setMode } = useDataMode();
+  const { mode: homeMode, setMode: setHomeMode } = useHomeMode();
   const { installed, canPrompt, ios } = useInstallState();
   const [username, setUsername] = useState("");
   const [selectedAvatar, setSelectedAvatar] = useState(AVATAR_OPTIONS[0]);
@@ -236,7 +263,7 @@ export default function SettingsPage() {
 
         <div className="relative z-10 min-h-0 flex-1 overflow-y-auto scroll-smooth">
           <nav aria-label="Settings sections" className="mb-3 flex gap-2 overflow-x-auto px-4 pb-1 scrollbar-none">
-            {NAV.map(({ id, label, icon: Icon }) => (
+            {MOBILE_NAV.map(({ id, label, icon: Icon }) => (
               <a
                 key={id}
                 href={`#${id}`}
@@ -247,7 +274,7 @@ export default function SettingsPage() {
               </a>
             ))}
           </nav>
-          <div className="space-y-3.5 px-4 pb-[calc(env(safe-area-inset-bottom)_+_var(--mobile-chrome-height))] pt-1">
+          <div className="space-y-3.5 px-4 pb-[calc(env(safe-area-inset-bottom)_+_1.5rem)] pt-1">
             {/* Get the App */}
             <MobileCard
               id="install"
@@ -367,6 +394,52 @@ export default function SettingsPage() {
                       key={option.id}
                       type="button"
                       onClick={() => setMode(option.id)}
+                      aria-pressed={selected}
+                      title={option.description}
+                      className={`relative min-w-0 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                        selected
+                          ? "border-emerald-400 bg-emerald-500/[0.07] ring-2 ring-emerald-500/40"
+                          : "border-neutral-800/80 bg-neutral-950/40 active:scale-[0.98]"
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          className={`h-2 w-2 shrink-0 rounded-full ${selected ? "bg-emerald-400" : "bg-neutral-500"}`}
+                        />
+                        <span className={`text-[12px] font-semibold ${selected ? "text-white" : "text-neutral-300"}`}>
+                          {option.name}
+                        </span>
+                      </span>
+                      <span className="mt-1 block text-[10px] leading-snug text-neutral-500">
+                        {option.description}
+                      </span>
+                      {selected ? (
+                        <span className="absolute right-2 top-2 grid h-5 w-5 place-items-center rounded-full bg-emerald-500 text-[var(--theme-accent-contrast)] shadow">
+                          <Check className="h-3 w-3" />
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </MobileCard>
+
+            {/* Home layout — phone only. Both options are live: "Old" is the
+                committed legacy Home, "New" is today's rebuild. */}
+            <MobileCard
+              id="home-layout"
+              icon={<Layers className="h-5 w-5" />}
+              title="Home layout"
+              subtitle="Pick which Home screen Shubhu opens"
+            >
+              <div className="grid grid-cols-2 gap-2.5">
+                {HOME_MODE_OPTIONS.map((option) => {
+                  const selected = homeMode === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => setHomeMode(option.id)}
                       aria-pressed={selected}
                       title={option.description}
                       className={`relative min-w-0 rounded-2xl border p-3 text-left transition-all cursor-pointer ${

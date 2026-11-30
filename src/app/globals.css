@@ -66,7 +66,7 @@
   --theme-skyline-far: #170b2b;
   --theme-skyline-near: #0a0514;
   --theme-night-fade: #000000;
-  --theme-eq-glow: radial-gradient(closest-side, rgba(168, 85, 247, 0.38), transparent 78%);
+  --theme-eq-glow: radial-gradient(ellipse 62% 72% at 50% 64%, rgba(168, 85, 247, 0.28) 0%, rgba(168, 85, 247, 0.09) 48%, transparent 78%);
   --theme-eq-bar: linear-gradient(180deg, #c4b5fd 0%, #a855f7 55%, #7c3aed 100%);
   --theme-moon-glow: radial-gradient(closest-side, rgba(168, 85, 247, 0.5), rgba(124, 58, 237, 0.22) 55%, transparent 78%);
   --theme-moon-core: radial-gradient(circle at 35% 32%, #f5f0ff 0%, #d8c7fb 45%, #a855f7 100%);
@@ -97,6 +97,22 @@
   --home-category-4: linear-gradient(135deg, #059669 0%, #115e59 100%);
   --home-category-5: linear-gradient(135deg, #2563eb 0%, #164e63 100%);
   --home-category-6: linear-gradient(135deg, #ea580c 0%, #7f1d1d 100%);
+  /* Phone-only palette. These are the only surfaces the mobile Home, dock and
+     mini player read, so changing data-theme recolours the phone chrome too
+     instead of leaving it stuck on the default violet. Text, accents and
+     glows come from the theme variables above. */
+  --mobile-home-bg: linear-gradient(180deg, #0f0b1a 0%, #1a1028 42%, #130d21 72%, #0f0b1a 100%);
+  --mobile-surface: #171024;
+  --mobile-surface-border: rgba(201, 176, 255, 0.14);
+  --mobile-mix-bg: linear-gradient(158deg, rgba(43, 29, 66, 0.9) 0%, rgba(25, 16, 41, 0.94) 100%);
+  --mobile-nav-bg: linear-gradient(180deg, rgba(44, 29, 71, 0.92) 0%, rgba(16, 8, 31, 0.98) 100%);
+  --mobile-nav-border: rgba(167, 139, 250, 0.22);
+  --mobile-mini-bg: linear-gradient(180deg, rgba(46, 32, 69, 0.93) 0%, rgba(24, 16, 40, 0.96) 100%);
+  --mobile-mini-border: rgba(201, 176, 255, 0.14);
+  --mobile-feature-grade: linear-gradient(152deg, rgba(139, 92, 246, 0.62) 0%, rgba(190, 24, 93, 0.3) 46%, rgba(15, 11, 26, 0.32) 100%);
+  /* Artwork overlays keep light copy in every theme, including light themes. */
+  --mobile-feature-title: #ffffff;
+  --mobile-feature-subtitle: rgba(255, 255, 255, 0.72);
   --color-white: #f7f3fd;
   --color-black: #0b0812;
   --color-neutral-950: #100b19;
@@ -129,8 +145,8 @@
   --player-height: 120px;
   /* Fixed phone chrome: bottom-nav offset and mini-player height. Pages with
      their own scroll container use these to keep their last row above both. */
-  --mobile-bottom-nav-height: 80px;
-  --mobile-mini-player-height: 76px;
+  --mobile-bottom-nav-height: 84px;
+  --mobile-mini-player-height: 74px;
   --mobile-chrome-height: calc(
     var(--mobile-bottom-nav-height) + var(--mobile-mini-player-height) +
       env(safe-area-inset-bottom)
@@ -194,7 +210,7 @@
   --theme-skyline-far: #06302f;
   --theme-skyline-near: #031a1b;
   --theme-night-fade: #041414;
-  --theme-eq-glow: radial-gradient(closest-side, rgba(34, 211, 238, 0.38), transparent 78%);
+  --theme-eq-glow: radial-gradient(ellipse 62% 72% at 50% 64%, rgba(34, 211, 238, 0.26) 0%, rgba(34, 211, 238, 0.08) 48%, transparent 78%);
   --theme-eq-bar: linear-gradient(180deg, #c9fff6 0%, #22d3ee 55%, #0e7490 100%);
   --theme-moon-glow: radial-gradient(closest-side, rgba(34, 211, 238, 0.5), rgba(14, 165, 233, 0.22) 55%, transparent 78%);
   --theme-moon-core: radial-gradient(circle at 35% 32%, #f0fffd 0%, #9ff5e8 45%, #22d3ee 100%);
@@ -225,6 +241,16 @@
   --home-category-4: linear-gradient(135deg, #06b6d4 0%, #155e75 100%);
   --home-category-5: linear-gradient(135deg, #38bdf8 0%, #0c4a6e 100%);
   --home-category-6: linear-gradient(135deg, #7dd3fc 0%, #164e63 100%);
+  /* Ocean phone surfaces: teal equivalents of the mobile palette above. */
+  --mobile-home-bg: linear-gradient(180deg, #041414 0%, #0a2f2d 42%, #052321 72%, #041414 100%);
+  --mobile-surface: #052421;
+  --mobile-surface-border: rgba(153, 246, 228, 0.16);
+  --mobile-mix-bg: linear-gradient(158deg, rgba(6, 47, 45, 0.9) 0%, rgba(3, 22, 22, 0.94) 100%);
+  --mobile-nav-bg: linear-gradient(180deg, rgba(9, 56, 53, 0.92) 0%, rgba(3, 20, 20, 0.98) 100%);
+  --mobile-nav-border: rgba(34, 211, 238, 0.24);
+  --mobile-mini-bg: linear-gradient(180deg, rgba(9, 52, 49, 0.93) 0%, rgba(4, 24, 23, 0.96) 100%);
+  --mobile-mini-border: rgba(153, 246, 228, 0.16);
+  --mobile-feature-grade: linear-gradient(152deg, rgba(34, 211, 238, 0.55) 0%, rgba(14, 165, 233, 0.3) 46%, rgba(3, 20, 20, 0.34) 100%);
   --color-white: #f2fbfa;
   --color-black: #03100f;
   --color-neutral-950: #061d1d;
@@ -322,7 +348,7 @@
   --theme-skyline-far: #9c958a;
   --theme-skyline-near: #7b766d;
   --theme-night-fade: #d8d4cb;
-  --theme-eq-glow: radial-gradient(closest-side, rgba(124, 143, 130, 0.34), transparent 78%);
+  --theme-eq-glow: radial-gradient(ellipse 62% 72% at 50% 64%, rgba(124, 143, 130, 0.26) 0%, rgba(124, 143, 130, 0.08) 48%, transparent 78%);
   --theme-eq-bar: linear-gradient(180deg, #c4cbbd 0%, #7c8f82 55%, #56685c 100%);
   --theme-moon-glow: radial-gradient(closest-side, rgba(124, 143, 130, 0.4), rgba(103, 121, 109, 0.2) 55%, transparent 78%);
   --theme-moon-core: radial-gradient(circle at 35% 32%, #f0ebe3 0%, #d7d0c5 45%, #7c8f82 100%);
@@ -353,6 +379,17 @@
   --home-category-4: linear-gradient(135deg, #b9c0b2 0%, #56685c 100%);
   --home-category-5: linear-gradient(135deg, #a79f95 0%, #5a524a 100%);
   --home-category-6: linear-gradient(135deg, #9c958a 0%, #48413a 100%);
+  /* Graphite phone surfaces: the light greige look follows the user here.
+     Artwork still gets a dark scrim so cover copy stays legible. */
+  --mobile-home-bg: linear-gradient(180deg, #e5dfd6 0%, #d8d4cb 42%, #cbc6bb 72%, #e5dfd6 100%);
+  --mobile-surface: #e1ddd4;
+  --mobile-surface-border: rgba(42, 39, 35, 0.14);
+  --mobile-mix-bg: linear-gradient(158deg, rgba(225, 221, 212, 0.94) 0%, rgba(211, 206, 194, 0.96) 100%);
+  --mobile-nav-bg: linear-gradient(180deg, rgba(238, 233, 224, 0.94) 0%, rgba(216, 212, 203, 0.98) 100%);
+  --mobile-nav-border: rgba(124, 143, 130, 0.32);
+  --mobile-mini-bg: linear-gradient(180deg, rgba(238, 233, 224, 0.95) 0%, rgba(217, 212, 202, 0.97) 100%);
+  --mobile-mini-border: rgba(124, 143, 130, 0.28);
+  --mobile-feature-grade: linear-gradient(152deg, rgba(124, 143, 130, 0.5) 0%, rgba(103, 121, 109, 0.28) 46%, rgba(42, 39, 35, 0.36) 100%);
   color-scheme: light;
 }
 
@@ -493,7 +530,7 @@ body {
 
 @media (max-width: 639px) {
   .app-scroll-pad {
-    padding-bottom: calc(136px + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--mobile-chrome-height) + 22px);
   }
 }
 
@@ -521,9 +558,342 @@ body {
   border-color: var(--theme-border);
 }
 
+/* The legacy bar is shorter than the floating glow pill, so scope the reserved
+   chrome height to keep the mini player and page padding sitting above it.
+   Only applies while the Old Home layout is selected. */
+@media (max-width: 639px) {
+  html[data-home-mode="old"] {
+    --mobile-bottom-nav-height: 80px;
+  }
+}
+
 .shubhu-mini-player {
   background-color: var(--theme-mini-player-bg);
   border-color: var(--theme-card-border);
+}
+
+/* ── Phone Home (portrait) ────────────────────────────────────────────────
+   The phone screen has its own deep lilac ground, a centred cover carousel
+   and the floating glow nav. Desktop never reads these rules. */
+.shubhu-mobile-home {
+  min-height: 100%;
+  background: var(--mobile-home-bg);
+}
+
+/* The new phone Home paints its own themed gradient. Extend that surface over
+   the scroll padding and cancel it with a negative margin, so the very bottom
+   of the scroll is one continuous surface instead of a colour seam plus an
+   empty strip under the last shelf. */
+@media (max-width: 639px) {
+  .shubhu-mobile-home-tail {
+    margin-bottom: calc(-1 * (var(--mobile-chrome-height) + 22px));
+    padding-bottom: calc(var(--mobile-chrome-height) + 22px);
+  }
+}
+
+.shubhu-feature-scroller {
+  padding-left: calc(50% - 32vw);
+  padding-right: calc(50% - 32vw);
+  scroll-padding-inline: calc(50% - 32vw);
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.shubhu-feature-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.shubhu-feature-card {
+  background: var(--mobile-surface);
+  border: 1px solid var(--mobile-surface-border);
+  transform: scale(0.92);
+  transform-origin: center;
+  /* A quiet resting halo means the active glow eases in instead of appearing
+     as a hard violet blob the moment a card is tapped. */
+  box-shadow:
+    0 12px 30px -18px rgba(var(--theme-glow-rgb), 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition:
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 320ms ease,
+    filter 320ms ease,
+    box-shadow 380ms ease;
+}
+.shubhu-feature-card[aria-current="true"] {
+  transform: scale(1.035);
+  border-color: rgba(var(--theme-accent-rgb), 0.38);
+  box-shadow:
+    0 20px 44px -20px rgba(var(--theme-glow-rgb), 0.52),
+    0 0 0 1px rgba(var(--theme-accent-rgb), 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.shubhu-mix-card {
+  background: var(--mobile-mix-bg);
+  border: 1px solid var(--mobile-surface-border);
+  box-shadow:
+    0 16px 34px -22px rgba(var(--mp-shadow-rgb), 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+/* Phone navigation: a floating glass pill whose highlight slides behind the
+   active tab. The shared chrome height variable above keeps the mini player
+   and page padding in sync with this bar. */
+.shubhu-glow-dock {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  height: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  pointer-events: none;
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+.shubhu-glow-navbar {
+  pointer-events: auto;
+  position: relative;
+  width: min(390px, calc(100vw - 28px));
+  height: 72px;
+  border-radius: 28px;
+  background: var(--mobile-nav-bg);
+  border: 1px solid var(--mobile-nav-border);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* One third of the pill, translated by whole tab widths. */
+.shubhu-glow-slider {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(100% / 3);
+  height: 100%;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Soft purple aura behind the active tab. */
+.shubhu-glow-slider::before {
+  content: "";
+  position: absolute;
+  inset: 6px 12px;
+  border-radius: 22px;
+  background: radial-gradient(
+    ellipse at 50% 35%,
+    rgba(var(--theme-accent-rgb), 0.22) 0%,
+    rgba(var(--theme-glow-rgb), 0.09) 55%,
+    transparent 100%
+  );
+}
+
+/* Top accent line travels with the pill. */
+.shubhu-glow-slider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 3px;
+  border-radius: 0 0 6px 6px;
+  background: var(--theme-accent-strong);
+  box-shadow:
+    0 0 9px rgba(var(--theme-accent-rgb), 0.65),
+    0 3px 14px rgba(var(--theme-glow-rgb), 0.45);
+}
+
+.shubhu-glow-items {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  height: 100%;
+}
+
+.shubhu-glow-item {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--color-neutral-400);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    color 0.3s ease,
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-glow-item svg {
+  width: 21px;
+  height: 21px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  transition: all 0.35s ease;
+}
+
+.shubhu-glow-item span {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.25px;
+  transition: all 0.3s ease;
+}
+
+.shubhu-glow-item:focus-visible {
+  outline: 2px solid var(--theme-accent-strong);
+  outline-offset: -4px;
+  border-radius: 20px;
+}
+
+.shubhu-glow-item.active {
+  color: var(--color-white);
+  transform: translateY(-2px);
+}
+
+.shubhu-glow-item.active svg {
+  stroke: var(--theme-accent);
+  filter: drop-shadow(0 0 7px rgba(var(--theme-accent-rgb), 0.55));
+}
+
+/* Home stays an outline like the other tabs: the filled, glowing glyph read
+   as a heavy coloured blob when the Home tab was active. */
+.shubhu-glow-item.active[data-index="0"] svg {
+  fill: none;
+  filter: none;
+}
+
+.shubhu-glow-item.active span {
+  color: var(--theme-accent-strong);
+  font-weight: 600;
+  text-shadow: 0 0 8px rgba(var(--theme-accent-rgb), 0.35);
+}
+
+@media (min-width: 640px) {
+  .shubhu-glow-dock {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-glow-slider,
+  .shubhu-glow-item,
+  .shubhu-glow-item svg,
+  .shubhu-glow-item span {
+    transition: none;
+  }
+
+  .shubhu-glow-item.active {
+    transform: none;
+  }
+}
+
+.shubhu-mobile-mini-dock {
+  bottom: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom) + 6px);
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+/* Song options sheet. It lives in <body>, above the phone chrome, so the
+   mini player and bottom nav can never cover the last action. */
+.shubhu-track-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(0, 0, 0, 0.66);
+  animation: shubhu-track-sheet-fade 160ms ease-out;
+}
+
+.shubhu-track-sheet {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  max-height: min(86dvh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 1.25rem 1.25rem 0 0;
+  padding: 0.5rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
+  background: var(--color-neutral-900, #171717);
+  color: var(--color-neutral-50, #fff);
+  box-shadow: 0 -18px 50px rgba(0, 0, 0, 0.6);
+  animation: shubhu-track-sheet-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-track-sheet-handle {
+  flex: none;
+  width: 40px;
+  height: 4px;
+  margin: 2px auto 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+@keyframes shubhu-track-sheet-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes shubhu-track-sheet-in {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-track-sheet-backdrop,
+  .shubhu-track-sheet {
+    animation: none;
+  }
+}
+
+/* While a phone keyboard or a song options sheet is covering the lower
+   viewport, park the fixed chrome at the bottom instead of letting it climb
+   over the input or sit under the sheet. */
+@media (max-width: 639px) {
+  html[data-shubhu-keyboard="open"] .shubhu-glow-dock,
+  html[data-shubhu-keyboard="open"] .shubhu-mobile-mini-dock,
+  html[data-shubhu-sheet="open"] .shubhu-glow-dock,
+  html[data-shubhu-sheet="open"] .shubhu-mobile-mini-dock {
+    opacity: 0;
+    transform: translateY(120%);
+    pointer-events: none;
+  }
+}
+
+@media (min-width: 768px) {
+  .shubhu-track-sheet-backdrop {
+    display: none;
+  }
+}
+
+.shubhu-mobile-mini-bar {
+  background: var(--mobile-mini-bg);
+  border: 1px solid var(--mobile-mini-border);
+  box-shadow:
+    0 18px 44px -16px rgba(var(--mp-shadow-rgb), 0.82),
+    0 0 34px rgba(var(--theme-glow-rgb), 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 .shubhu-app-header {
@@ -759,8 +1129,8 @@ body {
   box-shadow: inset 0 0 18px rgba(var(--theme-accent-rgb), 0.08);
 }
 
-[data-theme="aurora"] [aria-pressed="true"]:not(.shubhu-like-btn),
-[data-theme="ocean"] [aria-pressed="true"]:not(.shubhu-like-btn),
+[data-theme="aurora"] [aria-pressed="true"]:not(.shubhu-like-btn):not(.shubhu-icon-toggle),
+[data-theme="ocean"] [aria-pressed="true"]:not(.shubhu-like-btn):not(.shubhu-icon-toggle),
 [data-theme="aurora"] [aria-selected="true"],
 [data-theme="ocean"] [aria-selected="true"],
 [data-theme="aurora"] [data-state="active"],
@@ -771,11 +1141,14 @@ body {
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-/* Icon-only like buttons must not inherit the generic pressed-state glow:
-   without a border radius it paints as a hard square around the heart. The
-   heart's own burst animation lives in .shubhu-heart and stays untouched. */
+/* Bare icon toggles must not inherit the generic pressed-state glow: with no
+   surface or border radius it paints as a hard square around the glyph. The
+   like button's burst lives in .shubhu-heart, and the player-bar shuffle /
+   repeat use their own colour + dot, so their active state stays readable. */
 [data-theme="aurora"] .shubhu-like-btn,
-[data-theme="ocean"] .shubhu-like-btn {
+[data-theme="ocean"] .shubhu-like-btn,
+[data-theme="aurora"] .shubhu-icon-toggle,
+[data-theme="ocean"] .shubhu-icon-toggle {
   box-shadow: none;
 }
 

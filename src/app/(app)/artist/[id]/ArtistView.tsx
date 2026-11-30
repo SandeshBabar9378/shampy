@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, Mic2, Play, Disc3, ListMusic, UserPlus, Check } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";
+import { useDetailBack } from "@/hooks/useDetailBack";
 import { TrackRow } from "@/components/TrackRow";
 import { Track } from "@/lib/types";
 import { getDefaultArtworkFallbackUrl } from "@/lib/artwork";
@@ -66,6 +67,7 @@ function toTrack(item: ArtistTrack): Track {
 }
 
 export function ArtistView({ id }: { id: string }) {
+  const { goBack: goDetailBack, label: detailBackLabel } = useDetailBack();
   const { playTrack, followedArtists, toggleFollowArtist } = usePlayer();
   const { mode } = useDataMode();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
@@ -141,13 +143,14 @@ export function ArtistView({ id }: { id: string }) {
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-neutral-900 via-neutral-950 to-[var(--background)]">
       <main className="app-scroll-pad flex-1 overflow-y-auto px-4 sm:px-8 py-4 sm:py-6 scrollbar-thin scrollbar-thumb-neutral-800">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-2 text-sm text-neutral-400 hover:text-white transition-colors mb-3 sm:mb-6"
+          <button
+            type="button"
+            onClick={goDetailBack}
+            className="inline-flex items-center gap-2 text-sm text-neutral-400 hover:text-white transition-colors mb-3 sm:mb-6 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to home
-          </Link>
+            {detailBackLabel}
+          </button>
 
           {loading ? (
             <div className="py-24 text-center text-neutral-400">

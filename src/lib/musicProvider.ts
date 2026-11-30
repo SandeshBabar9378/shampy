@@ -1,6 +1,23 @@
 import { Track } from "./types";
 import { getDefaultArtworkFallbackUrl } from "./artwork";
 
+/**
+ * Shown in the phone mini player before anything has been played, so the shell
+ * always has a real song to resume. Playing it goes through the normal player
+ * path (YouTube id + artwork), not a local placeholder.
+ */
+export const CHALEYA_TRACK: Track = {
+  id: "8cWdLJnf9y8",
+  title: "Chaleya",
+  artist: "Arijit Singh & Shilpa Rao",
+  album: "Jawan",
+  coverUrl: "https://i.ytimg.com/vi/8cWdLJnf9y8/hqdefault.jpg",
+  duration: 236,
+  genre: "Bollywood",
+  language: "Hindi",
+  youtubeId: "8cWdLJnf9y8",
+};
+
 export const FEATURED_PLAYLISTS = [
   {
     id: "top-hits-2026",

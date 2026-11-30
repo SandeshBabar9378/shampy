@@ -58,6 +58,8 @@ function detailToTrack(item: PlaylistDetailTrack): Track {
   };
 }
 
+const detailCache = new Map<string, { trackCount: number | null; tracks: Track[] }>();
+
 export function CommunityPlaylists({ history }: { history: Track[] }) {
   const router = useRouter();
   const { playlists, savedPlaylists, toggleSavedPlaylist, addToPlaylist } = usePlayer();
@@ -66,7 +68,10 @@ export function CommunityPlaylists({ history }: { history: Track[] }) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [addMode, setAddMode] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [isVisible, setIsVisible] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const sectionRef = useRef<HTMLDivElement | null>(null);
+  const detailLoadingRef = useRef<Set<string>>(new Set());
 
   // A real signal from history narrows the public search; the broad query is
   // only a search term, never presented as playlist data.
@@ -85,12 +90,37 @@ export function CommunityPlaylists({ history }: { history: Track[] }) {
   }, [history]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const node = sectionRef.current;
+    if (!node) return;
+    if (typeof window.IntersectionObserver !== "function") {
+      const id = window.setTimeout(() => setIsVisible(true), 0);
+      return () => window.clearTimeout(id);
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "280px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    // Mobile-only shelf: skip expensive fan-out when the desktop layout is active.
+    if (typeof window !== "undefined" && window.matchMedia("(min-width: 640px)").matches) return;
+    if (!isVisible) return;
+
     let cancelled = false;
     const controller = new AbortController();
 
     fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
-      .then(async (data: unknown) => {
+      .then((data: unknown) => {
         const raw = (data as { playlists?: unknown } | null)?.playlists;
         if (!Array.isArray(raw)) {
           if (!cancelled) setItems([]);
@@ -115,46 +145,19 @@ export function CommunityPlaylists({ history }: { history: Track[] }) {
             );
           })
           .slice(0, 6)
-          .map((item) => ({
-            browseId: item.browseId,
-            title: item.title,
-            author: item.author || "Unknown creator",
-            thumbnail: item.thumbnail || "",
-            trackCount: null,
-            tracks: [],
-          }));
+          .map((item) => {
+            const cached = detailCache.get(item.browseId);
+            return {
+              browseId: item.browseId,
+              title: item.title,
+              author: item.author || "Unknown creator",
+              thumbnail: item.thumbnail || "",
+              trackCount: cached?.trackCount ?? null,
+              tracks: cached?.tracks ?? [],
+            };
+          });
 
-        const detailed = await Promise.all(
-          community.map(async (playlist) => {
-            try {
-              const id = playlist.browseId.replace(/^VL/, "");
-              const res = await fetch(`/api/playlist?id=${encodeURIComponent(id)}`, {
-                signal: controller.signal,
-              });
-              if (!res.ok) return playlist;
-              const detail = (await res.json()) as {
-                trackCount?: unknown;
-                tracks?: PlaylistDetailTrack[];
-              };
-              const count =
-                typeof detail.trackCount === "number" && detail.trackCount > 0
-                  ? detail.trackCount
-                  : Array.isArray(detail.tracks) && detail.tracks.length > 0
-                    ? detail.tracks.length
-                    : null;
-              const tracks = Array.isArray(detail.tracks)
-                ? detail.tracks
-                    .filter((track) => Boolean(track?.videoId && track?.title))
-                    .slice(0, 50)
-                    .map(detailToTrack)
-                : [];
-              return { ...playlist, trackCount: count, tracks };
-            } catch {
-              return playlist;
-            }
-          }),
-        );
-        if (!cancelled) setItems(detailed);
+        if (!cancelled) setItems(community);
       })
       .catch(() => {
         if (!cancelled) setItems([]);
@@ -164,7 +167,7 @@ export function CommunityPlaylists({ history }: { history: Track[] }) {
       cancelled = true;
       controller.abort();
     };
-  }, [query]);
+  }, [query, isVisible]);
 
   useEffect(() => {
     if (!notice) return;
@@ -196,12 +199,53 @@ export function CommunityPlaylists({ history }: { history: Track[] }) {
     };
   }, [menu]);
 
-  const openMenu = (event: React.MouseEvent<HTMLButtonElement>, playlist: CommunityPlaylist) => {
+  const ensurePlaylistDetails = async (playlist: CommunityPlaylist): Promise<CommunityPlaylist> => {
+    const cached = detailCache.get(playlist.browseId);
+    if (cached) return { ...playlist, ...cached };
+    if (detailLoadingRef.current.has(playlist.browseId)) return playlist;
+
+    detailLoadingRef.current.add(playlist.browseId);
+    try {
+      const id = playlist.browseId.replace(/^VL/, "");
+      const res = await fetch(`/api/playlist?id=${encodeURIComponent(id)}`);
+      if (!res.ok) return playlist;
+      const detail = (await res.json()) as {
+        trackCount?: unknown;
+        tracks?: PlaylistDetailTrack[];
+      };
+      const trackCount =
+        typeof detail.trackCount === "number" && detail.trackCount > 0
+          ? detail.trackCount
+          : Array.isArray(detail.tracks) && detail.tracks.length > 0
+            ? detail.tracks.length
+            : null;
+      const tracks = Array.isArray(detail.tracks)
+        ? detail.tracks
+            .filter((track) => Boolean(track?.videoId && track?.title))
+            .slice(0, 50)
+            .map(detailToTrack)
+        : [];
+      const loaded = { trackCount, tracks };
+      detailCache.set(playlist.browseId, loaded);
+      setItems((prev) =>
+        prev.map((item) => (item.browseId === playlist.browseId ? { ...item, ...loaded } : item)),
+      );
+      return { ...playlist, ...loaded };
+    } catch {
+      return playlist;
+    } finally {
+      detailLoadingRef.current.delete(playlist.browseId);
+    }
+  };
+
+  const openMenu = async (event: React.MouseEvent<HTMLButtonElement>, playlist: CommunityPlaylist) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const maxLeft = Math.max(8, window.innerWidth - MENU_WIDTH - 8);
     const left = Math.max(8, Math.min(rect.right - MENU_WIDTH, maxLeft));
     setAddMode(false);
     setMenu({ playlist, top: rect.bottom + 6, left });
+    const loaded = await ensurePlaylistDetails(playlist);
+    setMenu((current) => (current?.playlist.browseId === playlist.browseId ? { ...current, playlist: loaded } : current));
   };
 
   const handleSave = () => {
@@ -218,8 +262,13 @@ export function CommunityPlaylists({ history }: { history: Track[] }) {
   };
 
   const handleAddToPlaylist = async (targetId: string, targetName: string) => {
-    if (!menu || menu.playlist.tracks.length === 0) return;
-    const tracks = menu.playlist.tracks;
+    if (!menu) return;
+    const loaded = menu.playlist.tracks.length > 0 ? menu.playlist : await ensurePlaylistDetails(menu.playlist);
+    if (loaded.tracks.length === 0) {
+      setNotice("Couldn't load playlist songs");
+      return;
+    }
+    const tracks = loaded.tracks;
     for (const track of tracks) {
       await addToPlaylist(targetId, track);
     }
@@ -228,7 +277,7 @@ export function CommunityPlaylists({ history }: { history: Track[] }) {
   };
 
   return (
-    <div className={`relative ${MOBILE_HOME_TOKENS.sectionSpacing}`}>
+    <div ref={sectionRef} className={`relative ${MOBILE_HOME_TOKENS.sectionSpacing}`}>
       <SectionHeader icon={Users} title="Community Playlists" />
       {items.length > 0 ? (
         <div className={MOBILE_HOME_TOKENS.horizontalRow}>
@@ -247,7 +296,7 @@ export function CommunityPlaylists({ history }: { history: Track[] }) {
                       src={normalizeArtworkUrl(playlist.thumbnail)}
                       alt={playlist.title}
                       referrerPolicy="no-referrer"
-                      loading="eager"
+                      loading="lazy"
                       decoding="async"
                       onError={(e) => {
                         e.currentTarget.src = getDefaultArtworkFallbackUrl();

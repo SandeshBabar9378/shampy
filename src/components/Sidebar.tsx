@@ -6,6 +6,8 @@ import { Home, Search, Library, Plus, Heart, ChevronLeft, ChevronRight, Settings
 import { usePlayer } from "@/context/PlayerContext";
 import { PlaylistCollage } from "./PlaylistCollage";
 import { ShubhuBrand } from "./ShubhuLogo";
+import { MobileNavbar } from "./MobileNavbar";
+import { useHomeMode } from "@/hooks/useHomeMode";
 import { DOWNLOADS_ENABLED } from "@/lib/features";
 import { normalizeArtworkUrl } from "@/lib/artwork";
 
@@ -19,10 +21,13 @@ interface SidebarProps {
   onToggleCollapsed: () => void;
   /** /settings only needs the phone bar; the desktop rail is supplied by the page. */
   hideDesktop?: boolean;
+  /** /settings renders its own chrome, so neither desktop nor phone nav belongs there. */
+  hideMobile?: boolean;
 }
 
-export function Sidebar({ currentView, onSelectView, onOpenProfile, onOpenCreatePlaylist, onOpenSettings, collapsed, onToggleCollapsed, hideDesktop = false }: SidebarProps) {
+export function Sidebar({ currentView, onSelectView, onOpenProfile, onOpenCreatePlaylist, onOpenSettings, collapsed, onToggleCollapsed, hideDesktop = false, hideMobile = false }: SidebarProps) {
   const { user, playlists, savedPlaylists, setMobileExpanded } = usePlayer();
+  const { mode: homeMode } = useHomeMode();
   const router = useRouter();
   const pathname = usePathname();
   const [mounted, setMounted] = useState(false);
@@ -65,6 +70,46 @@ export function Sidebar({ currentView, onSelectView, onOpenProfile, onOpenCreate
         )}
       </button>
     );
+  };
+
+  const selectMobileTab = (view: string) => {
+    setMobileExpanded(false);
+    onSelectView(view);
+  };
+
+  const mobileTabs = [
+    {
+      id: "home",
+      label: "Home",
+      Icon: Home,
+      active: pathname === "/" && currentView === "home",
+      select: () => selectMobileTab("home"),
+    },
+    {
+      id: "search",
+      label: "Search",
+      Icon: Search,
+      active: pathname === "/" && currentView === "search",
+      select: () => selectMobileTab("search"),
+    },
+    {
+      id: "library",
+      label: "Library",
+      Icon: Library,
+      active: pathname === "/" && currentView === "library",
+      select: () => selectMobileTab("library"),
+    },
+  ];
+
+  // Phone chrome follows the saved Home layout: "Old" gets the flat four-tab
+  // bar (with Settings) that shipped alongside the legacy Home, "New" keeps
+  // the floating glow dock. Desktop never reads either.
+  const settingsActive = pathname === "/settings";
+
+  const openSettings = () => {
+    setMobileExpanded(false);
+    if (onOpenSettings) onOpenSettings();
+    else router.push("/settings");
   };
 
   return (
@@ -285,21 +330,17 @@ export function Sidebar({ currentView, onSelectView, onOpenProfile, onOpenCreate
         </div>
       </aside>}
 
-      {/* ── Mobile bottom navigation bar ─────────────────────────────────── */}
-      <nav className="shubhu-bottom-nav sm:hidden fixed bottom-0 left-0 right-0 z-50 backdrop-blur-xl border-t flex justify-around py-2 pb-safe shadow-2xl">
-        {[
-          navItems.find((n) => n.id === "home")!,
-          navItems.find((n) => n.id === "search")!,
-          navItems.find((n) => n.id === "library")!,
-        ].map(({ id, label, icon: Icon }) => {
-          const active = pathname === "/" && currentView === id;
-          return (
+      {/* ── Phone navigation: legacy bar for Old, sliding glow pill for New ── */}
+      {!hideMobile && (homeMode === "old" ? (
+        <nav
+          aria-label="Mobile navigation"
+          className="shubhu-bottom-nav sm:hidden fixed bottom-0 left-0 right-0 z-50 backdrop-blur-xl border-t flex justify-around py-2 pb-safe shadow-2xl"
+        >
+          {mobileTabs.map(({ id, label, Icon, active, select }) => (
             <button
               key={id}
-              onClick={() => {
-                setMobileExpanded(false);
-                onSelectView(id);
-              }}
+              type="button"
+              onClick={select}
               aria-current={active ? "page" : undefined}
               className={`flex flex-col items-center gap-1 px-4 py-1 rounded-xl cursor-pointer ${
                 active ? "font-semibold text-[var(--theme-accent)]" : "text-[var(--color-white)]"
@@ -307,31 +348,30 @@ export function Sidebar({ currentView, onSelectView, onOpenProfile, onOpenCreate
             >
               <Icon className="h-5 w-5" stroke="currentColor" fill="none" strokeWidth={2} />
               <span className={`text-[10px] tracking-tight ${active ? "text-[var(--theme-accent)]" : "text-[var(--color-white)]"}`}>
-                {id === "library" ? "Library" : label}
+                {label}
               </span>
               {active && <span className="h-0.5 w-6 rounded-full bg-[var(--theme-accent)]" />}
             </button>
-          );
-        })}
-        <button
-          onClick={() => {
-            setMobileExpanded(false);
-            if (onOpenSettings) onOpenSettings();
-            else router.push("/settings");
-          }}
-          aria-current={pathname === "/settings" ? "page" : undefined}
-          className={`flex flex-col items-center gap-1 px-4 py-1 rounded-xl cursor-pointer ${
-            pathname === "/settings" ? "font-semibold text-[var(--theme-accent)]" : "text-[var(--color-white)]"
-          }`}
-          title="Settings"
-        >
-          <Settings className="h-5 w-5" stroke="currentColor" fill="none" strokeWidth={2} />
-          <span className={`text-[10px] tracking-tight ${pathname === "/settings" ? "text-[var(--theme-accent)]" : "text-[var(--color-white)]"}`}>
-            Settings
-          </span>
-          {pathname === "/settings" && <span className="h-0.5 w-6 rounded-full bg-[var(--theme-accent)]" />}
-        </button>
-      </nav>
+          ))}
+          <button
+            type="button"
+            onClick={openSettings}
+            aria-current={settingsActive ? "page" : undefined}
+            className={`flex flex-col items-center gap-1 px-4 py-1 rounded-xl cursor-pointer ${
+              settingsActive ? "font-semibold text-[var(--theme-accent)]" : "text-[var(--color-white)]"
+            }`}
+            title="Settings"
+          >
+            <Settings className="h-5 w-5" stroke="currentColor" fill="none" strokeWidth={2} />
+            <span className={`text-[10px] tracking-tight ${settingsActive ? "text-[var(--theme-accent)]" : "text-[var(--color-white)]"}`}>
+              Settings
+            </span>
+            {settingsActive && <span className="h-0.5 w-6 rounded-full bg-[var(--theme-accent)]" />}
+          </button>
+        </nav>
+      ) : (
+        <MobileNavbar tabs={mobileTabs} />
+      ))}
     </>
   );
 }

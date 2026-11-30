@@ -11,6 +11,7 @@ import {
   THEME_STORAGE_KEY,
 } from "@/lib/theme";
 import { DATA_MODE_STORAGE_KEY } from "@/lib/dataMode";
+import { HOME_MODE_STORAGE_KEY } from "@/lib/homeMode";
 
 // Shubhu's two voices: Sora carries the interface, Fraunces carries the
 // editorial headlines (greeting, shelf titles, page titles). Both are exposed
@@ -118,6 +119,15 @@ const dataModeBootstrap = `
 })();
 `;
 
+// Same pre-paint treatment for the Old / New phone-Home preference.
+const homeModeBootstrap = `
+(function () {
+  var stored = null;
+  try { stored = localStorage.getItem(${JSON.stringify(HOME_MODE_STORAGE_KEY)}); } catch (e) {}
+  document.documentElement.setAttribute('data-home-mode', stored === 'old' ? 'old' : 'new');
+})();
+`;
+
 export default function RootLayout({
   children,
 }: {
@@ -132,6 +142,7 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
         <script dangerouslySetInnerHTML={{ __html: dataModeBootstrap }} />
+        <script dangerouslySetInnerHTML={{ __html: homeModeBootstrap }} />
       </head>
       <body className="h-full overflow-hidden bg-[var(--background)] text-[var(--foreground)] font-sans">
         <ThemeProvider>

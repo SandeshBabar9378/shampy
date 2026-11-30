@@ -70,6 +70,7 @@ export function TopSongsCoverflow({ tracks, className = "" }: TopSongsCoverflowP
     position,
     setDragValue,
     goTo,
+    setHovered,
     reducedMotion,
     stageRef,
     stageSize,
@@ -169,6 +170,8 @@ export function TopSongsCoverflow({ tracks, className = "" }: TopSongsCoverflowP
       data-edge-free
       aria-label="Top songs right now"
       className={`relative hidden overflow-hidden rounded-[28px] border border-white/[0.06] shadow-2xl theme-dark-surface md:block ${className}`}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       style={{
         background:
           "radial-gradient(120% 130% at 50% 115%, var(--carousel-glow) 0%, var(--carousel-base) 55%, var(--carousel-base) 100%)",
