@@ -2,6 +2,15 @@ import { Track } from "./types";
 import { getDefaultArtworkFallbackUrl } from "./artwork";
 
 /**
+ * Single place that builds the curated thumbnail URL. The stored value stays
+ * hqdefault (today's artwork); `getTrackArtworkUrl` rewrites it per the saved
+ * image quality when it is rendered.
+ */
+function getCuratedCoverUrl(videoId: string): string {
+  return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+}
+
+/**
  * Shown in the phone mini player before anything has been played, so the shell
  * always has a real song to resume. Playing it goes through the normal player
  * path (YouTube id + artwork), not a local placeholder.
@@ -11,7 +20,7 @@ export const CHALEYA_TRACK: Track = {
   title: "Chaleya",
   artist: "Arijit Singh & Shilpa Rao",
   album: "Jawan",
-  coverUrl: "https://i.ytimg.com/vi/8cWdLJnf9y8/hqdefault.jpg",
+  coverUrl: getCuratedCoverUrl("8cWdLJnf9y8"),
   duration: 236,
   genre: "Bollywood",
   language: "Hindi",
@@ -24,7 +33,7 @@ export const FEATURED_PLAYLISTS = [
     playlistId: "PL3-sRm8xAzY999ARkg8XztLMO-IikrsQw",
     name: "Today's Top Hits",
     description: "The hottest tracks right now across global and Indian charts.",
-    coverUrl: "https://i.ytimg.com/vi/34Na4j8AVgA/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("34Na4j8AVgA"),
     query: "top hits 2026",
   },
   {
@@ -32,7 +41,7 @@ export const FEATURED_PLAYLISTS = [
     playlistId: "PLSSRgrU8wl9O2WHKf2PhCirmx8hhyJr-Q",
     name: "Bollywood Butter",
     description: "The ultimate Bollywood bangers, romance, and viral chartbusters.",
-    coverUrl: "https://i.ytimg.com/vi/BddP6PYo2gs/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("BddP6PYo2gs"),
     query: "arijit singh pritam",
   },
   {
@@ -40,7 +49,7 @@ export const FEATURED_PLAYLISTS = [
     playlistId: "PLh6lERmo-5SzgnFDFZqLxFYX7MSDtvMfw",
     name: "Punjabi 101",
     description: "High energy Punjabi beats featuring Karan Aujla, Diljit, AP Dhillon.",
-    coverUrl: "https://i.ytimg.com/vi/cWMxCE2HTag/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("cWMxCE2HTag"),
     query: "diljit dosanjh karan aujla",
   },
   {
@@ -48,7 +57,7 @@ export const FEATURED_PLAYLISTS = [
     playlistId: "PLBTanuC8SLeZUH4mYXFvRbDfxTMKvNLHJ",
     name: "Lofi Chill & Study",
     description: "Relaxing lofi beats, ambient instrumentals, and soft focus tunes.",
-    coverUrl: "https://i.ytimg.com/vi/gJLVTKhTnog/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("gJLVTKhTnog"),
     query: "lofi chill beats",
   },
   {
@@ -56,7 +65,7 @@ export const FEATURED_PLAYLISTS = [
     playlistId: "PL3-sRm8xAzY-556lOpSGH6wVzyofoGpzU",
     name: "Rap Caviar & Hip Hop",
     description: "Hard hitting verses from Kendrick, Drake, Travis Scott, and Seedhe Maut.",
-    coverUrl: "https://i.ytimg.com/vi/ApXoWvfEYVU/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("ApXoWvfEYVU"),
     query: "kendrick lamar travis scott",
   },
   {
@@ -64,7 +73,7 @@ export const FEATURED_PLAYLISTS = [
     playlistId: "RDCLAK5uy_n_j5hn1oZvozN_MEKW6IG3CiakXxTAHkM",
     name: "Marathi Hits",
     description: "Best of Marathi music, viral folk, Ajay-Atul classics and energetic tracks.",
-    coverUrl: "https://i.ytimg.com/vi/JHk4O02oYjA/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("JHk4O02oYjA"),
     query: "marathi hits ajay atul",
   },
   {
@@ -72,7 +81,7 @@ export const FEATURED_PLAYLISTS = [
     playlistId: "PLQhCFaR5aOU4",
     name: "Indie India",
     description: "Acoustic vibes and best of homegrown Indian independent artists.",
-    coverUrl: "https://i.ytimg.com/vi/gJLVTKhTnog/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("gJLVTKhTnog"),
     query: "anuv jain prateek kuhad",
   },
 ];
@@ -84,7 +93,7 @@ export const CURATED_TRACKS: Track[] = [
     title: "Starboy",
     artist: "The Weeknd ft. Daft Punk",
     album: "Starboy",
-    coverUrl: "https://i.ytimg.com/vi/34Na4j8AVgA/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("34Na4j8AVgA"),
     duration: 230,
     genre: "R&B/Soul",
     language: "English",
@@ -95,7 +104,7 @@ export const CURATED_TRACKS: Track[] = [
     title: "Blinding Lights",
     artist: "The Weeknd",
     album: "After Hours",
-    coverUrl: "https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("4NRXx6U8ABQ"),
     duration: 200,
     genre: "Pop",
     language: "English",
@@ -106,7 +115,7 @@ export const CURATED_TRACKS: Track[] = [
     title: "Softly",
     artist: "Karan Aujla & Ikky",
     album: "Four You",
-    coverUrl: "https://i.ytimg.com/vi/cWMxCE2HTag/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("cWMxCE2HTag"),
     duration: 154,
     genre: "Punjabi",
     language: "Hindi",
@@ -117,7 +126,7 @@ export const CURATED_TRACKS: Track[] = [
     title: "Kesariya",
     artist: "Arijit Singh & Pritam",
     album: "Brahmastra",
-    coverUrl: "https://i.ytimg.com/vi/BddP6PYo2gs/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("BddP6PYo2gs"),
     duration: 268,
     genre: "Bollywood",
     language: "Hindi",
@@ -128,7 +137,7 @@ export const CURATED_TRACKS: Track[] = [
     title: "Husn",
     artist: "Anuv Jain",
     album: "Husn - Single",
-    coverUrl: "https://i.ytimg.com/vi/gJLVTKhTnog/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("gJLVTKhTnog"),
     duration: 218,
     genre: "Indie Pop",
     language: "Hindi",
@@ -139,7 +148,7 @@ export const CURATED_TRACKS: Track[] = [
     title: "Sunflower",
     artist: "Post Malone & Swae Lee",
     album: "Spider-Man: Into the Spider-Verse",
-    coverUrl: "https://i.ytimg.com/vi/ApXoWvfEYVU/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("ApXoWvfEYVU"),
     duration: 158,
     genre: "Hip-Hop",
     language: "English",
@@ -150,7 +159,7 @@ export const CURATED_TRACKS: Track[] = [
     title: "Lover",
     artist: "Diljit Dosanjh",
     album: "MoonChild Era",
-    coverUrl: "https://i.ytimg.com/vi/mH_LFkWxpI0/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("mH_LFkWxpI0"),
     duration: 191,
     genre: "Punjabi",
     language: "Hindi",
@@ -161,7 +170,7 @@ export const CURATED_TRACKS: Track[] = [
     title: "Die With A Smile",
     artist: "Lady Gaga & Bruno Mars",
     album: "Die With A Smile - Single",
-    coverUrl: "https://i.ytimg.com/vi/kPa7bsKwL-c/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("kPa7bsKwL-c"),
     duration: 251,
     genre: "Pop",
     language: "English",
@@ -172,7 +181,7 @@ export const CURATED_TRACKS: Track[] = [
     title: "Zingaat",
     artist: "Ajay-Atul",
     album: "Sairat",
-    coverUrl: "https://i.ytimg.com/vi/JHk4O02oYjA/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("JHk4O02oYjA"),
     duration: 226,
     genre: "Bollywood",
     language: "Marathi",
@@ -183,7 +192,7 @@ export const CURATED_TRACKS: Track[] = [
     title: "Gulabachi Kali",
     artist: "Vaishali Samant & Amitraj",
     album: "Tu Hi Re",
-    coverUrl: "https://i.ytimg.com/vi/mqPLj0frBO8/hqdefault.jpg",
+    coverUrl: getCuratedCoverUrl("mqPLj0frBO8"),
     duration: 278,
     genre: "Bollywood",
     language: "Marathi",

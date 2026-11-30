@@ -140,6 +140,10 @@ export default function RootLayout({
       className={`dark h-full bg-[var(--background)] text-[var(--foreground)] antialiased ${sora.variable} ${fraunces.variable}`}
     >
       <head>
+        {/* YouTube thumbnails are requested as soon as the first card paints;
+            warm the connection once so they do not open TLS on demand. */}
+        <link rel="preconnect" href="https://i.ytimg.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://i.ytimg.com" />
         <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
         <script dangerouslySetInnerHTML={{ __html: dataModeBootstrap }} />
         <script dangerouslySetInnerHTML={{ __html: homeModeBootstrap }} />

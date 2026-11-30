@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useRef } from "react";
+import dynamic from "next/dynamic";
 import {
   X, Mic2, SkipBack, SkipForward,
   Volume2, VolumeX, Moon, ListPlus, ListMusic, Check,
@@ -12,6 +13,8 @@ import {
   AnimatedShuffle,
 } from "@/components/animations/MotionIcons";
 import { usePlayer } from "@/context/PlayerContext";
+import { usePlaybackTime } from "@/context/playbackClock";
+import { useImageQuality } from "@/hooks/useImageQuality";
 import { useDataMode } from "@/hooks/useDataMode";
 import { parseLRC } from "@/lib/lyrics";
 import {
@@ -19,8 +22,13 @@ import {
   hasNonLatinLetters,
   isValidTranscriptList,
 } from "@/lib/transcript";
-import { SleepTimer } from "@/components/SleepTimer";
 import { getTrackArtworkFallbackUrl, getTrackArtworkUrl } from "@/lib/artwork";
+
+// Loaded only when the sleep-timer panel is opened.
+const SleepTimer = dynamic(
+  () => import("@/components/SleepTimer").then((m) => m.SleepTimer),
+  { ssr: false, loading: () => null },
+);
 
 interface LyricLine {
   time: number;
@@ -43,8 +51,6 @@ function formatTime(seconds: number): string {
 export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const {
     currentTrack,
-    currentTime,
-    duration,
     seek,
     isPlaying,
     togglePlay,
@@ -67,7 +73,10 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
     sleepEndsAt,
     sleepAtEndOfSong,
   } = usePlayer();
+  const { currentTime, duration } = usePlaybackTime();
   const { mode } = useDataMode();
+  // Fullscreen artwork uses the large tier.
+  useImageQuality();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
 
   const [lyricsData, setLyricsData] = useState<LyricsData | null>(null);
@@ -272,7 +281,7 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
 
   if (!isOpen) return null;
 
-  const cover = getTrackArtworkUrl(currentTrack, "hq", mode);
+  const cover = getTrackArtworkUrl(currentTrack, "hq", mode, "large");
 
   return (
     <div data-theme-region="legacy-dark" className="shubhu-ui-controls fixed inset-0 z-50 flex flex-col bg-neutral-950 text-white select-none overflow-hidden animate-in fade-in duration-300">

@@ -32,7 +32,10 @@ import {
   AnimatedShuffle,
 } from "@/components/animations/MotionIcons";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { usePlayer } from "@/context/PlayerContext";
+import { usePlaybackTime } from "@/context/playbackClock";
+import { useImageQuality } from "@/hooks/useImageQuality";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useDominantColor } from "@/hooks/useDominantColor";
 import { parseLRC, LyricLine } from "@/lib/lyrics";
@@ -41,10 +44,15 @@ import {
   hasNonLatinLetters,
   isValidTranscriptList,
 } from "@/lib/transcript";
-import { SleepTimer } from "@/components/SleepTimer";
 import { ReorderableList } from "@/components/ReorderableList";
 import { Track } from "@/lib/types";
 import { getTrackArtworkFallbackUrl, getTrackArtworkUrl } from "@/lib/artwork";
+
+// Loaded only when the sleep-timer panel is opened.
+const SleepTimer = dynamic(
+  () => import("@/components/SleepTimer").then((m) => m.SleepTimer),
+  { ssr: false, loading: () => null },
+);
 
 interface NowPlayingFullscreenProps {
   isOpen: boolean;
@@ -129,8 +137,6 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
   const router = useRouter();
   const {
     currentTrack,
-    currentTime,
-    duration,
     seek,
     isPlaying,
     togglePlay,
@@ -154,7 +160,11 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
     playTrack,
     isResolving,
   } = usePlayer();
+  // Live position is isolated from the player context (see usePlaybackTime).
+  const { currentTime, duration } = usePlaybackTime();
   const { mode } = useDataMode();
+  // Fullscreen artwork follows the "large" tier: mq → hq → maxres.
+  useImageQuality();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
 
   const [lyricsData, setLyricsData] = useState<LyricsData | null>(null);
@@ -199,8 +209,8 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
   const fetchedOnOpenRef = useRef(false);
   const transcriptForRef = useRef<LyricsData | null>(null);
 
-  const cover = getTrackArtworkUrl(currentTrack, "hq", mode);
-  const dominantColor = useDominantColor(getTrackArtworkUrl(currentTrack, "hq", mode));
+  const cover = getTrackArtworkUrl(currentTrack, "hq", mode, "large");
+  const dominantColor = useDominantColor(getTrackArtworkUrl(currentTrack, "hq", mode, "large"));
   const isLiked = currentTrack ? likedSongIds.has(currentTrack.id) : false;
   const effectiveTime = isSeeking ? seekVal : currentTime;
   const seekPercent = duration > 0 ? Math.min(100, Math.max(0, (effectiveTime / duration) * 100)) : 0;

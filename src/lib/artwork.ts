@@ -1,4 +1,15 @@
 import type { DataMode } from "@/lib/dataMode";
+import {
+  fitArtworkUrlToQuality,
+  getActiveImageQuality,
+  getArtworkUrlForRole,
+  resolveArtworkSize,
+  type ArtworkRole,
+} from "@/lib/imageQuality";
+
+// Header/detail views import this from the artwork module alongside the other
+// helpers; keep the public import path stable.
+export { getArtworkUrlForRole };
 
 const YOUTUBE_THUMBNAIL_BASE = "https://i.ytimg.com";
 
@@ -12,14 +23,21 @@ const YOUTUBE_THUMBNAIL_SUFFIXES: Record<YouTubeArtworkQuality, string> = {
 };
 
 /**
- * Low data mode always asks YouTube for mqdefault (320×180), the smallest
- * thumbnail the helper offers. High mode keeps the caller's requested quality.
+ * Applies the saved image-quality setting:
+ *   data-saver → mqdefault everywhere,
+ *   high       → maxresdefault only for `large` artwork,
+ *   balanced   → exactly the caller's requested quality (today's URLs).
  */
 function qualityForMode(
   quality: YouTubeArtworkQuality,
   mode: DataMode,
+  role: ArtworkRole = "list",
 ): YouTubeArtworkQuality {
-  return mode === "low" ? "mq" : quality;
+  // API routes run on the server, where only the `mode` query parameter is
+  // available, so keep honouring it: data-saver is also the mode that trims
+  // API payloads.
+  if (mode === "low") return "mq";
+  return resolveArtworkSize(quality, role);
 }
 
 /** Pick the largest real thumbnail (YouTube lists sizes in ascending order). */
@@ -63,8 +81,13 @@ function smallestThumbnailUrl(
  * thumbnail URLs are rewritten; other providers keep their original URL.
  */
 export function fitArtworkUrlToMode(url: string, mode: DataMode): string {
-  if (mode !== "low" || !url.includes("i.ytimg.com")) return url;
-  return url.replace(/\/(maxres|sd|hq)default\.jpg(?=[?#]|$)/, "/mqdefault.jpg");
+  // Server-side API routes only know the `mode` query parameter, so keep the
+  // original data-saver rewrite here. On the client, the saved image quality is
+  // the source of truth and `fitArtworkUrlToQuality` applies it.
+  if (mode === "low" && url.includes("i.ytimg.com")) {
+    return url.replace(/\/(maxres|sd|hq)default\.jpg(?=[?#]|$)/, "/mqdefault.jpg");
+  }
+  return fitArtworkUrlToQuality(url, "list");
 }
 
 const DEFAULT_ARTWORK_FALLBACK = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format";
@@ -75,9 +98,10 @@ export function getYouTubeArtworkUrl(
   // a 120x90 placeholder), so UI callers use hq and low mode uses mq.
   quality: YouTubeArtworkQuality = "hq",
   mode: DataMode = "high",
+  role: ArtworkRole = "list",
 ): string | null {
   if (!videoId) return null;
-  const effectiveQuality = qualityForMode(quality, mode);
+  const effectiveQuality = qualityForMode(quality, mode, role);
   return `${YOUTUBE_THUMBNAIL_BASE}/vi/${videoId}/${YOUTUBE_THUMBNAIL_SUFFIXES[effectiveQuality]}`;
 }
 
@@ -102,11 +126,18 @@ export function getTrackArtworkUrl(
   track: { youtubeId?: string; coverUrl?: string } | null | undefined,
   quality: YouTubeArtworkQuality = "hq",
   mode: DataMode = "high",
+  role: ArtworkRole = "list",
 ): string {
   const youtubeUrl = track?.youtubeId
-    ? getYouTubeArtworkUrl(track.youtubeId, quality, mode)
+    ? getYouTubeArtworkUrl(track.youtubeId, quality, mode, role)
     : null;
-  return youtubeUrl || track?.coverUrl || getDefaultArtworkFallbackUrl();
+  // Covers supplied by curated data / APIs go through the same size rule, so
+  // musicProvider's hqdefault URLs become mq in data-saver and maxres in high
+  // large contexts without touching the stored source URLs.
+  const cover = track?.coverUrl
+    ? fitArtworkUrlToQuality(track.coverUrl, role)
+    : "";
+  return youtubeUrl || cover || getDefaultArtworkFallbackUrl();
 }
 
 /**
@@ -138,17 +169,22 @@ export function getStableTrackArtworkUrl(
   track: { youtubeId?: string; coverUrl?: string } | null | undefined,
   quality: YouTubeArtworkQuality = "hq",
   mode: DataMode = "high",
+  role: ArtworkRole = "list",
 ): string {
-  // In Low mode recompute the smallest YouTube thumbnail so artwork that came
-  // back from an API as a maxres URL is not downloaded at full size.
-  if (mode === "low") {
+  // In data-saver, recompute the smallest YouTube thumbnail so artwork that
+  // came back from an API as a maxres URL is not downloaded at full size.
+  if (mode === "low" || getActiveImageQuality() === "data-saver") {
     const lowQualityUrl = track?.youtubeId
-      ? getYouTubeArtworkUrl(track.youtubeId, "mq", "low")
+      ? getYouTubeArtworkUrl(track.youtubeId, "mq", "low", "list")
       : null;
-    return lowQualityUrl || fitArtworkUrlToMode(track?.coverUrl || "", mode) || getDefaultArtworkFallbackUrl();
+    return (
+      lowQualityUrl ||
+      fitArtworkUrlToQuality(track?.coverUrl || "", "list") ||
+      getDefaultArtworkFallbackUrl()
+    );
   }
-  if (track?.coverUrl) return track.coverUrl;
-  return getTrackArtworkUrl(track, quality, mode);
+  if (track?.coverUrl) return fitArtworkUrlToQuality(track.coverUrl, role);
+  return getTrackArtworkUrl(track, quality, mode, role);
 }
 
 /** One-shot fallback for mobile images; never swaps between qualities. */
@@ -174,6 +210,7 @@ export function getYouTubeThumbnailUrl(
   videoId?: string,
   fallbackQuality: YouTubeArtworkQuality = "hq",
   mode: DataMode = "high",
+  role: ArtworkRole = "list",
 ): string {
   const candidates = thumbnails
     .map((thumbnail) => ({
@@ -190,7 +227,7 @@ export function getYouTubeThumbnailUrl(
   // default) instead of maxres: maxresdefault is frequently a 120×90 blank
   // placeholder and would also break Low mode's bandwidth budget.
   if (videoId) {
-    const resolved = getYouTubeArtworkUrl(videoId, fallbackQuality, mode);
+    const resolved = getYouTubeArtworkUrl(videoId, fallbackQuality, mode, role);
     if (resolved) return resolved;
   }
 
@@ -198,9 +235,9 @@ export function getYouTubeThumbnailUrl(
   // source returned for that specific entity instead of the shared default.
   if (candidates.length > 0) {
     const chosen = mode === "low" ? smallestThumbnailUrl(candidates) : bestThumbnailUrl(candidates);
-    return normalizeArtworkUrl(fitArtworkUrlToMode(chosen, mode));
+    return normalizeArtworkUrl(fitArtworkUrlToQuality(chosen, role));
   }
 
-  const fallback = videoId ? getYouTubeArtworkUrl(videoId, fallbackQuality, mode) : null;
+  const fallback = videoId ? getYouTubeArtworkUrl(videoId, fallbackQuality, mode, role) : null;
   return fallback || getDefaultArtworkFallbackUrl();
 }

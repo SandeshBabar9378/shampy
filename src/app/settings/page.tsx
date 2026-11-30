@@ -27,7 +27,7 @@ import {
 import { useRouter } from "next/navigation";
 import { usePlayer } from "@/context/PlayerContext";
 import { useTheme, type ThemeId } from "@/context/ThemeContext";
-import { useDataMode } from "@/hooks/useDataMode";
+import { useImageQuality, type ImageQuality } from "@/hooks/useImageQuality";
 import { useHomeMode } from "@/hooks/useHomeMode";
 import { AVATAR_OPTIONS } from "@/lib/avatars";
 import { AccountSection } from "@/components/AccountSection";
@@ -69,20 +69,25 @@ const MOBILE_NAV: typeof NAV = [
   ...NAV.slice(3),
 ];
 
-const DATA_MODE_OPTIONS: {
-  id: "low" | "high";
+const IMAGE_QUALITY_OPTIONS: {
+  id: ImageQuality;
   name: string;
   description: string;
 }[] = [
   {
-    id: "low",
-    name: "Low (data saver)",
-    description: "Small artwork, lighter requests",
+    id: "data-saver",
+    name: "Data saver",
+    description: "Smallest artwork, lighter requests",
+  },
+  {
+    id: "balanced",
+    name: "Balanced",
+    description: "Today's artwork — recommended",
   },
   {
     id: "high",
-    name: "High (full quality)",
-    description: "Best artwork and full results",
+    name: "High quality",
+    description: "Largest artwork on player and headers",
   },
 ];
 
@@ -174,7 +179,7 @@ export default function SettingsPage() {
   const router = useRouter();
   const { user, updateUser } = usePlayer();
   const { theme, setTheme } = useTheme();
-  const { mode, setMode } = useDataMode();
+  const { quality, setQuality } = useImageQuality();
   const { mode: homeMode, setMode: setHomeMode } = useHomeMode();
   const { installed, canPrompt, ios } = useInstallState();
   const [username, setUsername] = useState("");
@@ -379,24 +384,24 @@ export default function SettingsPage() {
               <p className="mt-3 text-[11px] text-neutral-500">{currentTheme.description}</p>
             </MobileCard>
 
-            {/* Data usage */}
+            {/* Data usage / image quality */}
             <MobileCard
               id="data"
               icon={<Gauge className="h-5 w-5" />}
               title="Data usage"
-              subtitle="Choose how much data Shubhu uses"
+              subtitle="Choose artwork quality and how much data Shubhu uses"
             >
-              <div className="grid grid-cols-2 gap-2.5">
-                {DATA_MODE_OPTIONS.map((option) => {
-                  const selected = mode === option.id;
+              <div className="grid grid-cols-3 gap-2">
+                {IMAGE_QUALITY_OPTIONS.map((option) => {
+                  const selected = quality === option.id;
                   return (
                     <button
                       key={option.id}
                       type="button"
-                      onClick={() => setMode(option.id)}
+                      onClick={() => setQuality(option.id)}
                       aria-pressed={selected}
                       title={option.description}
-                      className={`relative min-w-0 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                      className={`relative min-w-0 rounded-2xl border p-2.5 text-left transition-all cursor-pointer ${
                         selected
                           ? "border-emerald-400 bg-emerald-500/[0.07] ring-2 ring-emerald-500/40"
                           : "border-neutral-800/80 bg-neutral-950/40 active:scale-[0.98]"
@@ -783,21 +788,21 @@ export default function SettingsPage() {
                 </div>
               </SectionCard>
 
-              {/* Data usage */}
+              {/* Data usage / image quality */}
               <SectionCard
                 id="data"
                 icon={<Gauge className="h-5 w-5" />}
                 title="Data usage"
-                description="Choose how much data Shubhu uses"
+                description="Choose artwork quality and how much data Shubhu uses"
               >
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {DATA_MODE_OPTIONS.map((option) => {
-                    const selected = mode === option.id;
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {IMAGE_QUALITY_OPTIONS.map((option) => {
+                    const selected = quality === option.id;
                     return (
                       <button
                         key={option.id}
                         type="button"
-                        onClick={() => setMode(option.id)}
+                        onClick={() => setQuality(option.id)}
                         aria-pressed={selected}
                         className={`group relative flex items-start gap-3 overflow-hidden rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
                           selected

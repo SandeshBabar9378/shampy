@@ -4,11 +4,12 @@ import React, { useEffect, useState } from "react";
 import { ArrowLeft, Disc3, DownloadCloud, Play } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";
+import { useImageQuality } from "@/hooks/useImageQuality";
 import { useDetailBack } from "@/hooks/useDetailBack";
 import { TrackRow } from "@/components/TrackRow";
 import { DownloadStatusList } from "@/components/DownloadStatusList";
 import { Track } from "@/lib/types";
-import { getDefaultArtworkFallbackUrl } from "@/lib/artwork";
+import { getDefaultArtworkFallbackUrl, getArtworkUrlForRole } from "@/lib/artwork";
 import { getDownloadTestAlbum } from "@/lib/testDownloadProvider";
 
 const TEST_ALBUM_ID = "download-test-samples";
@@ -62,6 +63,8 @@ export function AlbumView({ id }: { id: string }) {
   const { goBack: goDetailBack, label: detailBackLabel } = useDetailBack();
   const { playTrack, downloadTracks, offlineIds } = usePlayer();
   const { mode } = useDataMode();
+  // Header artwork follows the large tier; the hook re-renders on a change.
+  useImageQuality();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
   const [album, setAlbum] = useState<AlbumData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -177,7 +180,7 @@ export function AlbumView({ id }: { id: string }) {
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 opacity-30"
                   style={{
-                    backgroundImage: `url("${album.thumbnail || getDefaultArtworkFallbackUrl()}")`,
+                    backgroundImage: `url("${getArtworkUrlForRole(album.thumbnail, "large") || getDefaultArtworkFallbackUrl()}")`,
                     backgroundSize: "cover",
                     backgroundPosition: "center",
                     filter: "blur(60px) saturate(1.3)",
@@ -187,7 +190,7 @@ export function AlbumView({ id }: { id: string }) {
                 <div className="relative z-10 w-[120px] h-[120px] sm:w-[200px] sm:h-[200px] rounded-lg overflow-hidden shadow-2xl shrink-0 bg-neutral-800">
                   {album.thumbnail ? (
                     <img
-                      src={album.thumbnail}
+                      src={getArtworkUrlForRole(album.thumbnail, "large")}
                       alt={album.title}
                       crossOrigin="anonymous"
                       referrerPolicy="no-referrer"

@@ -6,6 +6,7 @@ import { CURATED_TRACKS } from "@/lib/musicProvider";
 import { getSimilarSongs } from "@/lib/similarity";
 import { getDefaultArtworkFallbackUrl } from "@/lib/artwork";
 import { MOBILE_DOWNLOADS_ENABLED } from "@/lib/features";
+import { setPlaybackClock } from "@/context/playbackClock";
 import { getActiveDataMode } from "@/lib/dataMode";
 import { isValidVideoId } from "@/lib/videoId";
 import {
@@ -303,6 +304,14 @@ const RECENT_KEEP = 6;
 // Don't prune a just-saved local download before the server list has caught up.
 const DOWNLOAD_PRUNE_GRACE_MS = 2 * 60_000;
 
+// How often the time tracker polls the engine. 250 ms keeps the progress bar
+// smooth; set NEXT_PUBLIC_PLAYBACK_TICK_MS=500 to halve the work without
+// changing anything else. The 2 s seek guard below already tolerates both.
+const PLAYBACK_TICK_MS = (() => {
+  const raw = Number(process.env.NEXT_PUBLIC_PLAYBACK_TICK_MS);
+  return Number.isFinite(raw) && raw >= 250 && raw <= 1000 ? raw : 250;
+})();
+
 // Time and randomness live outside the component so React Compiler can prove
 // renders are pure. Playback bookkeeping still gets real, unique timestamps.
 const nowMs = () => Date.now();
@@ -488,6 +497,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setDuration(last.song.duration || 0);
           setCurrentTime(last.position || 0);
           setSavedPosition(last.position || 0);
+          // Seed the live clock too, so a subscriber's first render matches.
+          setPlaybackClock({
+            currentTime: last.position || 0,
+            duration: last.song.duration || 0,
+          });
           setIsPlaying(false);
         }
       } catch {}
@@ -1305,8 +1319,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           try {
             const time = ytPlayerRef.current.getCurrentTime() || 0;
             const dur = ytPlayerRef.current.getDuration() || currentTrackRef.current?.duration || 0;
-            setCurrentTime(time);
-            setDuration(dur);
+            // Live values live in the external clock: only components that
+            // actually draw progress re-render on this tick.
+            setPlaybackClock({ currentTime: time, duration: dur });
 
             // Position the play instance will be closed with.
             if (playCtxRef.current) {
@@ -1334,7 +1349,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
           } catch { /* player state transition */ }
         }
-      }, 250);
+      }, PLAYBACK_TICK_MS);
     } else {
       if (timeUpdateInterval.current) {
         clearInterval(timeUpdateInterval.current);
@@ -1495,6 +1510,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setCurrentTrack(playbackTrack);
     setCurrentTime(0);
     setDuration(playbackTrack.duration || 0);
+    setPlaybackClock({
+      currentTime: 0,
+      duration: playbackTrack.duration || 0,
+    });
 
     const activeQueue = newQueue ? [...newQueue] : queueRef.current;
     if (newQueue) {
@@ -1716,6 +1735,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (player?.seekTo) {
       player.seekTo(seconds, true);
       setCurrentTime(seconds);
+      setPlaybackClock({ currentTime: seconds });
       if (playCtxRef.current) {
         playCtxRef.current.lastPosition = seconds;
         // Do not credit the jump as listening time.

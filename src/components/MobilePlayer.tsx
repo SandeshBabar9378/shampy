@@ -30,6 +30,8 @@ import {
   type SleepTimerOption,
 } from "@/context/PlayerContext";
 import { useDominantColor } from "@/hooks/useDominantColor";
+import { usePlaybackTime } from "@/context/playbackClock";
+import { useImageQuality } from "@/hooks/useImageQuality";
 import { useDataMode } from "@/hooks/useDataMode";
 import {
   AnimatedHeart,
@@ -67,8 +69,6 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
   const {
     currentTrack,
     isPlaying,
-    currentTime,
-    duration,
     seek,
     togglePlay,
     nextTrack,
@@ -96,7 +96,11 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
     clearPlaybackError,
     downloadOnline,
   } = usePlayer();
+  // Live position is isolated from the player context (see usePlaybackTime).
+  const { currentTime, duration } = usePlaybackTime();
   const { mode } = useDataMode();
+  // Fullscreen phone artwork uses the large tier.
+  useImageQuality();
 
   const [view, setView] = useState<MobileView>("player");
   const [showMenu, setShowMenu] = useState(false);
@@ -185,7 +189,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
   const [stageWidth, setStageWidth] = useState(320);
 
   const toastTimer = useRef<number | null>(null);
-  const cover = getStableTrackArtworkUrl(currentTrack, "hq", mode);
+  const cover = getStableTrackArtworkUrl(currentTrack, "hq", mode, "large");
   const dominantColor = useDominantColor(cover);
   const isLiked = currentTrack ? likedSongIds.has(currentTrack.id) : false;
   const download = useDownload(currentTrack);
@@ -451,7 +455,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
     ? Math.min(1, Math.abs(dragX) / Math.max(1, swipeThreshold))
     : 0;
   const neighbourSong = dragX < 0 ? nextSong : previousSong;
-  const neighbourUrl = getStableTrackArtworkUrl(neighbourSong, "hq", mode);
+  const neighbourUrl = getStableTrackArtworkUrl(neighbourSong, "hq", mode, "large");
 
   // ── Menu / sheet handlers ────────────────────────────────────────────────────
   const closeOverlays = () => {

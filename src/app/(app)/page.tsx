@@ -69,6 +69,37 @@ const LANGUAGE_PLAYLIST_MAP: Record<string, string[]> = {
   ],
 };
 
+/**
+ * Search-result row with a stable play handler. Search re-renders on every
+ * keystroke; memoizing the row (and its callback) keeps unchanged results from
+ * redrawing while the query is being typed.
+ */
+const SearchResultRow = React.memo(function SearchResultRow({
+  track,
+  index,
+  playOptions,
+}: {
+  track: Track;
+  index: number;
+  playOptions?: { appendSimilar?: boolean };
+}) {
+  const { playTrack } = usePlayer();
+  const handlePlay = useCallback(() => {
+    // Plays the song and auto-builds the similar queue (not sequential).
+    playTrack(track, undefined, playOptions);
+  }, [playTrack, track, playOptions]);
+
+  return (
+    <TrackRow
+      track={track}
+      index={index}
+      showSimilarBadge
+      wrapText
+      onPlayOverride={handlePlay}
+    />
+  );
+});
+
 export default function Home() {
   const router = useRouter();
   const { currentView, setCurrentView, goBack, backLabel, searchQuery, setSearchQuery, searchSubmitNonce, submitSearch, openCreatePlaylist } = useAppShell();
@@ -76,7 +107,11 @@ export default function Home() {
   const { mode } = useDataMode();
   const { mode: homeMode } = useHomeMode();
   // Low mode turns off the automatic next-track (Smart Queue) prefetch.
-  const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
+  // Memoized so TrackRow props and callbacks stay referentially stable.
+  const playOptions = useMemo(
+    () => (mode === "low" ? { appendSimilar: false } : undefined),
+    [mode],
+  );
   const [isPhone, setIsPhone] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -1386,16 +1421,11 @@ export default function Home() {
                         <h3 className="mb-3 font-display text-xl font-semibold text-white">All results</h3>
                         <div className="bg-neutral-950/40 rounded-2xl border border-neutral-900/60 p-2 divide-y divide-neutral-900">
                           {remainingSongs.map((track, i) => (
-                            <TrackRow
+                            <SearchResultRow
                               key={track.id}
                               track={track}
                               index={i}
-                              showSimilarBadge={true}
-                              wrapText
-                              onPlayOverride={() => {
-                                // FIX 8: All Results song click -> plays song and auto-builds similar queue (not sequential)
-                                playTrack(track, undefined, playOptions);
-                              }}
+                              playOptions={playOptions}
                             />
                           ))}
                         </div>

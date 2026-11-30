@@ -1,15 +1,18 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Pause, Play, SkipBack, SkipForward, Volume2, VolumeX,
   Loader2, Mic2, Moon, ListMusic, Maximize2
 } from "lucide-react";
 import { CHALEYA_TRACK } from "@/lib/musicProvider";
 import { usePlayer } from "@/context/PlayerContext";
+import { usePlaybackTime } from "@/context/playbackClock";
 import { useAppShell } from "@/context/AppShellContext";
 import { useDominantColor } from "@/hooks/useDominantColor";
 import { useDataMode } from "@/hooks/useDataMode";
+import { useImageQuality } from "@/hooks/useImageQuality";
 import {
   applyStableArtworkFallback,
   getTrackArtworkFallbackUrl,
@@ -26,9 +29,21 @@ import {
 import "@/components/ui/MotionIcons.css";
 import { LyricsPanel } from "@/components/LyricsPanel";
 import { MobilePlayer } from "@/components/MobilePlayer";
-import { NowPlayingFullscreen } from "@/components/NowPlayingFullscreen";
-import { SleepTimer } from "@/components/SleepTimer";
-import { QueueReorder } from "@/components/QueueReorder";
+
+// Heavy overlays are client-only and stay out of the initial Player bundle.
+// They mount on demand, so a null placeholder is only ever visible for a frame.
+const NowPlayingFullscreen = dynamic(
+  () => import("@/components/NowPlayingFullscreen").then((m) => m.NowPlayingFullscreen),
+  { ssr: false, loading: () => null },
+);
+const SleepTimer = dynamic(
+  () => import("@/components/SleepTimer").then((m) => m.SleepTimer),
+  { ssr: false, loading: () => null },
+);
+const QueueReorder = dynamic(
+  () => import("@/components/QueueReorder").then((m) => m.QueueReorder),
+  { ssr: false, loading: () => null },
+);
 
 function formatTime(seconds: number): string {
   if (isNaN(seconds) || seconds < 0) return "0:00";
@@ -112,13 +127,16 @@ interface PlayerProps {
 
 export function Player({ embedded = false, hideDesktop = false, hideMobile = false }: PlayerProps) {
   const {
-    currentTrack, isPlaying, currentTime, duration,
+    currentTrack, isPlaying,
     volume, isMuted, isShuffle, isRepeat, isResolving,
     likedSongIds, togglePlay, playTrack, nextTrack, prevTrack,
     seek, setVolume, toggleMute, toggleShuffle, toggleRepeat, toggleLike,
     mobileExpanded, setMobileExpanded, playlists, addToPlaylist,
     sleepEndsAt, sleepRemainingSeconds, sleepAtEndOfSong, sleepTimerNotice,
   } = usePlayer();
+  // Live position comes from the isolated clock so time ticks do not rebuild
+  // the whole player context.
+  const { currentTime, duration } = usePlaybackTime();
 
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekVal, setSeekVal] = useState(0);
@@ -133,6 +151,8 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
   const [showSleepTimer, setShowSleepTimer] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const { mode } = useDataMode();
+  // Re-render the bar when the saved image quality changes.
+  useImageQuality();
   const { showRightPanel, sidebarCollapsed } = useAppShell();
   const panelsOpen = !sidebarCollapsed || showRightPanel;
   // Left sidebar is open when not collapsed; right panel is open when shown.

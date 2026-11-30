@@ -7,11 +7,12 @@ import { ArrowLeft, Download, ListMusic, Play, Plus, Check, MoreVertical, X } fr
 import { AnimatedShuffle } from "@/components/animations/MotionIcons";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";
+import { useImageQuality } from "@/hooks/useImageQuality";
 import { useDetailBack } from "@/hooks/useDetailBack";
 import { TrackRow } from "@/components/TrackRow";
 import { DownloadStatusList } from "@/components/DownloadStatusList";
 import { Track, SavedPlaylist } from "@/lib/types";
-import { getDefaultArtworkFallbackUrl } from "@/lib/artwork";
+import { getDefaultArtworkFallbackUrl, getArtworkUrlForRole } from "@/lib/artwork";
 import { DOWNLOAD_TEST_NOTE, isDownloadTestPlaylistId } from "@/lib/testDownloadProvider";
 
 interface PlaylistTrack {
@@ -59,6 +60,8 @@ export function PlaylistView({ id }: { id: string }) {
     offlineIds,
   } = usePlayer();
   const { mode } = useDataMode();
+  // Header artwork follows the large tier; the hook re-renders on a change.
+  useImageQuality();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
   const [playlist, setPlaylist] = useState<PlaylistData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -209,7 +212,7 @@ export function PlaylistView({ id }: { id: string }) {
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 opacity-30"
                   style={{
-                    backgroundImage: `url("${playlist.thumbnail || getDefaultArtworkFallbackUrl()}")`,
+                    backgroundImage: `url("${getArtworkUrlForRole(playlist.thumbnail, "large") || getDefaultArtworkFallbackUrl()}")`,
                     backgroundSize: "cover",
                     backgroundPosition: "center",
                     filter: "blur(60px) saturate(1.3)",
@@ -219,7 +222,7 @@ export function PlaylistView({ id }: { id: string }) {
                 <div className="relative w-[120px] h-[120px] sm:w-[200px] sm:h-[200px] rounded-lg overflow-hidden shadow-2xl shrink-0 bg-neutral-800">
                   {playlist.thumbnail ? (
                     <img
-                      src={playlist.thumbnail}
+                      src={getArtworkUrlForRole(playlist.thumbnail, "large")}
                       alt={playlist.title}
                       crossOrigin="anonymous"
                       referrerPolicy="no-referrer"

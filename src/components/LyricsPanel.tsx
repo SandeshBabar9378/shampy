@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Mic2, X, Music2 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { usePlaybackTime } from "@/context/playbackClock";
 import { useDataMode } from "@/hooks/useDataMode";
 import { fetchSyncedLyrics, LyricLine } from "@/lib/lyrics";
 import { classifyScript, extractBrackets } from "@/lib/script";
@@ -17,7 +18,8 @@ interface TransliterationResponse {
 }
 
 export function LyricsPanel({ onClose, variant }: LyricsPanelProps) {
-  const { currentTrack, currentTime, duration, seek } = usePlayer();
+  const { currentTrack, seek } = usePlayer();
+  const { currentTime, duration } = usePlaybackTime();
   const { mode } = useDataMode();
   // Low mode fetches once per open, never on track change. The guard is
   // released when a request is cancelled (React StrictMode / dependency change)

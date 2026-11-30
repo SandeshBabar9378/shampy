@@ -10,6 +10,7 @@ import { usePlayer } from "@/context/PlayerContext";
 import { getTrackArtworkFallbackUrl, getTrackArtworkUrl } from "@/lib/artwork";
 import { useDownload } from "@/hooks/useDownload";
 import { useDataMode } from "@/hooks/useDataMode";
+import { useImageQuality } from "@/hooks/useImageQuality";
 import { DOWNLOADS_ENABLED } from "@/lib/features";
 
 interface TrackRowProps {
@@ -49,10 +50,13 @@ function setOptionsSheetChrome(hidden: boolean) {
   }
 }
 
-export function TrackRow({ track, index, queue, onPlayOverride, showSimilarBadge, playlistId, wrapText = false, eagerArtwork = true, variant = 0 }: TrackRowProps) {
+function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBadge, playlistId, wrapText = false, eagerArtwork = true, variant = 0 }: TrackRowProps) {
   const router = useRouter();
   const dl = useDownload(track);
   const { mode } = useDataMode();
+  // Subscribe to the image-quality store so a settings change rebuilds this
+  // row's artwork URL without a reload. `quality` is read by the artwork helper.
+  useImageQuality();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
   const { currentTrack, isPlaying, playTrack, togglePlay, likedSongIds, toggleLike, playlists, addToPlaylist, queue: appQueue, setAppQueue, playNext, removeFromPlaylist } = usePlayer();
   const [showPlaylistMenu, setShowPlaylistMenu] = useState(false);
@@ -609,3 +613,11 @@ export function TrackRow({ track, index, queue, onPlayOverride, showSimilarBadge
     </>
   );
 }
+
+/**
+ * Lists render many rows and parents re-render for unrelated reasons (search
+ * typing, panel toggles, queue edits). Memoizing the row keeps an unchanged
+ * track from redrawing its artwork, buttons and menus.
+ */
+export const TrackRow = React.memo(TrackRowComponent);
+TrackRow.displayName = "TrackRow";
