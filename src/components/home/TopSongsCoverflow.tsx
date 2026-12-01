@@ -284,6 +284,8 @@ export function TopSongsCoverflow({ tracks, className = "" }: TopSongsCoverflowP
                       quality={90}
                       crossOrigin="anonymous"
                       referrerPolicy="no-referrer"
+                      loading={isActive ? "eager" : "lazy"}
+                      fetchPriority={isActive ? "high" : "auto"}
                       decoding="async"
                       onError={(event) => {
                         const image = event.currentTarget;
