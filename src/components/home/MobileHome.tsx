@@ -28,6 +28,7 @@ import {
   getTrackArtworkUrl,
 } from "@/lib/artwork";
 import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
+import { useImageQuality } from "@/hooks/useImageQuality";
 import { useHomeMode } from "@/hooks/useHomeMode";
 import { EqualizerLogo } from "@/components/ui/MotionIcons";
 import { MOBILE_HOME_TOKENS } from "@/lib/home-tokens";
@@ -477,6 +478,7 @@ export function MobileHome() {
   const { setCurrentView } = useAppShell();
   const { user, isPlaying, playTrack, playShuffledQueue } = usePlayer();
   const { mode } = useDataMode();
+  useImageQuality();
   const { mode: homeMode } = useHomeMode();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
 

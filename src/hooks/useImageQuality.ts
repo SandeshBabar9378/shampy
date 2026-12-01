@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import {
   DEFAULT_IMAGE_QUALITY,
   getActiveImageQuality,
+  markImageQualityHydrated,
   setActiveImageQuality,
   subscribeImageQuality,
   type ImageQuality,
@@ -15,6 +16,7 @@ export {
   IMAGE_QUALITY_EVENT,
   IMAGE_QUALITY_STORAGE_KEY,
   getActiveImageQuality,
+  markImageQualityHydrated,
 } from "@/lib/imageQuality";
 
 /**
@@ -26,6 +28,10 @@ export function useImageQuality(): {
   quality: ImageQuality;
   setQuality: (quality: ImageQuality) => void;
 } {
+  useEffect(() => {
+    markImageQualityHydrated();
+  }, []);
+
   const quality = useSyncExternalStore(
     subscribeImageQuality,
     getActiveImageQuality,

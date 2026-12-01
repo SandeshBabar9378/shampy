@@ -83,6 +83,7 @@ function MobileMiniBar({
         onError={(event) => applyStableArtworkFallback(event.currentTarget)}
         onClick={onOpen}
         className="h-[46px] w-[46px] shrink-0 cursor-pointer rounded-[11px] object-cover"
+        suppressHydrationWarning
       />
       <button
         type="button"
@@ -286,6 +287,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
                   e.currentTarget.src = getTrackArtworkFallbackUrl(currentTrack, "hq", mode);
                 }}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                suppressHydrationWarning
               />
               {isResolving && (
                 <div className="theme-dark-surface absolute inset-0 bg-[rgba(var(--mp-shadow-rgb),0.6)] flex items-center justify-center">

@@ -35,6 +35,19 @@ function formatDuration(seconds: number): string {
   return `${m}:${s < 10 ? "0" : ""}${s}`;
 }
 
+// Only one desktop row popover (three-dot menu or quick "add to playlist")
+// may be open across the whole list. Every row owns local state, so rows
+// announce through this module-level channel and the others close themselves.
+let openRowMenuId: string | null = null;
+const ROW_MENU_EVENT = "shubhu:row-menu-change";
+
+function broadcastRowMenu(id: string | null) {
+  openRowMenuId = id;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(ROW_MENU_EVENT, { detail: id }));
+  }
+}
+
 // Only one song-options sheet can be open at a time, but several TrackRows can
 // unmount while it is visible (e.g. after a search). Count them so the phone
 // chrome is restored even if a different row owns the sheet that was closed.
@@ -66,11 +79,55 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
   const [addedSuccess, setAddedSuccess] = useState(false);
   const [bottomSheetOpen, setBottomSheetOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const menuId = React.useId();
 
   useEffect(() => {
     const id = window.setTimeout(() => setMounted(true), 0);
     return () => window.clearTimeout(id);
   }, []);
+
+  // Another row opened a popover (or cleared it): close both of ours.
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const detail = (event as CustomEvent<string | null>).detail;
+      if (detail === menuId) return;
+      setShowDesktopMenu(false);
+      setShowPlaylistMenu(false);
+      setShowMenuPlaylists(false);
+    };
+    window.addEventListener(ROW_MENU_EVENT, onChange);
+    return () => {
+      window.removeEventListener(ROW_MENU_EVENT, onChange);
+      if (openRowMenuId === menuId) openRowMenuId = null;
+    };
+  }, [menuId]);
+
+  // Clicking anywhere outside the open popover - another song, a play button,
+  // empty space - closes it, and the click still reaches whatever was clicked.
+  useEffect(() => {
+    if (!showDesktopMenu && !showPlaylistMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-track-row-menu]')) return;
+      setShowDesktopMenu(false);
+      setShowPlaylistMenu(false);
+      setShowMenuPlaylists(false);
+      if (openRowMenuId === menuId) broadcastRowMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setShowDesktopMenu(false);
+      setShowPlaylistMenu(false);
+      setShowMenuPlaylists(false);
+      if (openRowMenuId === menuId) broadcastRowMenu(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [showDesktopMenu, showPlaylistMenu, menuId]);
 
   // The sheet is portalled to <body>; park the mini player and bottom nav
   // while it is up so they cannot sit behind the dimmed scrim.
@@ -100,8 +157,33 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
     setBottomSheetOpen(false);
     setShowDesktopMenu(false);
     setShowPlaylistMenu(false);
+    if (openRowMenuId === menuId) broadcastRowMenu(null);
     setShowMobilePlaylistMenu(false);
     setShowMenuPlaylists(false);
+  };
+
+  const toggleDesktopMenu = () => {
+    if (showDesktopMenu) {
+      setShowDesktopMenu(false);
+      if (openRowMenuId === menuId) broadcastRowMenu(null);
+    } else {
+      setShowPlaylistMenu(false);
+      setShowMenuPlaylists(false);
+      broadcastRowMenu(menuId);
+      setShowDesktopMenu(true);
+    }
+  };
+
+  const togglePlaylistMenu = () => {
+    if (showPlaylistMenu) {
+      setShowPlaylistMenu(false);
+      if (openRowMenuId === menuId) broadcastRowMenu(null);
+    } else {
+      setShowDesktopMenu(false);
+      setShowMenuPlaylists(false);
+      broadcastRowMenu(menuId);
+      setShowPlaylistMenu(true);
+    }
   };
 
   const handlePlay = () => {
@@ -154,16 +236,23 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
         onClick={handlePlay}
         style={{ animationDelay: `${Math.min(index, 14) * 26}ms` }}
         className={`card-variant-${variant % 4} group relative flex items-center justify-between px-3 py-2.5 rounded-xl transition-all select-none text-sm cursor-pointer shubhu-row-in ${
+          showDesktopMenu || showPlaylistMenu ? "z-50" : ""
+        } ${
           isCurrent
-            ? "bg-emerald-500/10 border border-emerald-500/20 text-emerald-400"
+            ? "shubhu-row-playing border"
             : "hover:bg-white/5 border border-transparent"
         }`}
       >
         {/* 1. Index & Track Info */}
         <div className={`flex items-center gap-2.5 sm:gap-4 min-w-0 pr-2 ${wrapText ? "flex-[1.6]" : "flex-1"}`}>
           <div className="w-6 text-center text-neutral-400 md:group-hover:hidden text-xs font-mono shrink-0">
-            {isCurrent && isPlaying ? (
-              <span className="w-3 h-3 block mx-auto bg-emerald-400 animate-pulse rounded-full" />
+            {isCurrent ? (
+              <Play
+                aria-label={isPlaying ? "Now playing" : "Paused"}
+                className={`w-3.5 h-3.5 mx-auto fill-[#34d399] text-[#34d399] drop-shadow-[0_0_7px_rgba(52,211,153,0.95)] ${
+                  isPlaying ? "animate-pulse" : ""
+                }`}
+              />
             ) : (
               index + 1
             )}
@@ -200,7 +289,7 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
             <p
               title={wrapText ? track.title : undefined}
               className={`flex-1 min-w-0 font-medium ${wrapText ? "line-clamp-2 leading-snug" : "truncate"} hover:underline ${
-                isCurrent ? "text-emerald-400" : "text-white"
+                isCurrent ? "text-[#34d399]" : "text-white"
               }`}
             >
               {track.title}
@@ -250,23 +339,35 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
           </button>
 
           {/* Desktop hover actions: Add to Playlist */}
-          <div className="shubhu-row-action-hidden relative hidden md:block opacity-0 pointer-events-none md:group-hover:opacity-100 md:pointer-events-auto">
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowPlaylistMenu(!showPlaylistMenu);
-              }}
-              className={`p-1.5 transition-opacity cursor-pointer ${
-                addedSuccess ? "text-emerald-400" : "text-neutral-500 hover:text-white"
+          <div className="relative hidden md:block">
+            <div
+              className={`shubhu-row-action-hidden ${
+                showPlaylistMenu
+                  ? "opacity-100 pointer-events-auto"
+                  : "opacity-0 pointer-events-none md:group-hover:opacity-100 md:pointer-events-auto"
               }`}
-              title="Add to Playlist"
             >
-              <AnimatedListPlus added={addedSuccess} className="w-4 h-4" />
-            </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  togglePlaylistMenu();
+                }}
+                data-track-row-menu="true"
+                className={`p-1.5 transition-opacity cursor-pointer ${
+                  addedSuccess ? "text-emerald-400" : "text-neutral-500 hover:text-white"
+                }`}
+                title="Add to Playlist"
+              >
+                <AnimatedListPlus added={addedSuccess} className="w-4 h-4" />
+              </button>
+            </div>
 
+            {/* Kept outside the hover-revealed wrapper so an open popover stays
+                on screen after the pointer leaves the row. */}
             {showPlaylistMenu && (
               <div
                 onClick={(e) => e.stopPropagation()}
+                data-track-row-menu="true"
                 className="absolute right-0 top-8 w-44 bg-neutral-900 border border-neutral-800 rounded-lg shadow-xl p-1 z-30"
               >
                 <p className="text-[10px] uppercase font-semibold text-neutral-500 px-2 py-1">Add to Playlist</p>
@@ -306,12 +407,18 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
                 typeof window !== "undefined" &&
                 window.matchMedia("(min-width: 768px)").matches
               ) {
-                setShowDesktopMenu(true);
+                toggleDesktopMenu();
               } else {
                 setBottomSheetOpen(true);
               }
             }}
-            className="flex items-center justify-center p-1.5 text-neutral-400 hover:text-white cursor-pointer md:opacity-0 md:group-hover:opacity-100 transition-opacity"
+            data-track-row-menu="true"
+            aria-expanded={showDesktopMenu}
+            className={`flex items-center justify-center p-1.5 cursor-pointer transition-opacity ${
+              showDesktopMenu
+                ? "text-white md:opacity-100"
+                : "text-neutral-400 hover:text-white md:opacity-0 md:group-hover:opacity-100"
+            }`}
             title="More options"
           >
             <MoreVertical className="w-4 h-4" />
@@ -319,17 +426,10 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
 
           {/* Desktop three-dot menu */}
           {showDesktopMenu && (
-            <>
-              <div
-                className="hidden md:block fixed inset-0 z-30"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closeMenus();
-                }}
-              />
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="hidden md:flex absolute right-0 top-9 w-52 bg-neutral-900 border border-neutral-800 rounded-lg shadow-xl p-1 z-40 flex-col text-xs text-neutral-200"
+            <div
+              onClick={(e) => e.stopPropagation()}
+              data-track-row-menu="true"
+              className="hidden md:flex absolute right-0 top-9 w-52 bg-neutral-900 border border-neutral-800 rounded-lg shadow-xl p-1 z-40 flex-col text-xs text-neutral-200"
               >
                 <button
                   onClick={handlePlayNext}
@@ -419,8 +519,7 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
                   </span>
                   {isLiked ? "Unlike" : "Like"}
                 </button>
-              </div>
-            </>
+            </div>
           )}
         </div>
       </div>

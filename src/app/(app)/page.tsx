@@ -34,6 +34,7 @@ import type { Track } from "@/lib/types";
 import { FEATURED_PLAYLISTS, CURATED_TRACKS } from "@/lib/musicProvider";
 import { useDominantColor } from "@/hooks/useDominantColor";
 import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
+import { useImageQuality } from "@/hooks/useImageQuality";
 import { PlaylistCollage } from "@/components/PlaylistCollage";
 import { MobileDownloads } from "@/components/MobileDownloads";
 import { MobileHome } from "@/components/home/MobileHome";
@@ -105,6 +106,7 @@ export default function Home() {
   const { currentView, setCurrentView, goBack, backLabel, searchQuery, setSearchQuery, searchSubmitNonce, submitSearch, openCreatePlaylist } = useAppShell();
   const { user, playlists, savedPlaylists, likedSongIds, followedArtists, playTrack, playShuffledQueue, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks } = usePlayer();
   const { mode } = useDataMode();
+  useImageQuality();
   const { mode: homeMode } = useHomeMode();
   // Low mode turns off the automatic next-track (Smart Queue) prefetch.
   // Memoized so TrackRow props and callbacks stay referentially stable.

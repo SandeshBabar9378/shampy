@@ -160,6 +160,87 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
     playTrack,
     isResolving,
   } = usePlayer();
+
+  // ─── Drag-to-minimize (desktop only) ───────────────────────────────
+  const dragRef = useRef<{
+    startY: number;
+    pointerId: number;
+    startTime: number;
+    lastY: number;
+    lastTime: number;
+  } | null>(null);
+  const [dragOffset, setDragOffset] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+
+  const DRAG_THRESHOLD = 120; // px distance to trigger minimize
+  const VELOCITY_THRESHOLD = 0.6; // px/ms velocity to trigger minimize
+
+  const handleDragPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      // Desktop only: skip on narrow viewports (md breakpoint = 768px)
+      if (window.innerWidth < 768) return;
+      // Only primary button
+      if (e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const now = performance.now();
+      dragRef.current = {
+        startY: e.clientY,
+        pointerId: e.pointerId,
+        startTime: now,
+        lastY: e.clientY,
+        lastTime: now,
+      };
+      setIsDragging(true);
+      setDragOffset(0);
+    },
+    [],
+  );
+
+  const handleDragPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const drag = dragRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      const dy = Math.max(0, e.clientY - drag.startY); // only downward
+      const now = performance.now();
+      drag.lastY = e.clientY;
+      drag.lastTime = now;
+      setDragOffset(dy);
+    },
+    [],
+  );
+
+  const handleDragPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const drag = dragRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      e.currentTarget.releasePointerCapture(e.pointerId);
+      const dy = Math.max(0, e.clientY - drag.startY);
+      const dt = Math.max(1, e.timeStamp - drag.startTime);
+      const velocity = dy / dt; // px per ms
+      dragRef.current = null;
+      setIsDragging(false);
+      if (dy > DRAG_THRESHOLD || velocity > VELOCITY_THRESHOLD) {
+        // Trigger minimize (same as chevron click)
+        setDragOffset(0);
+        onClose();
+      } else {
+        // Snap back
+        setDragOffset(0);
+      }
+    },
+    [onClose],
+  );
+
+  const handleDragPointerCancel = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (!dragRef.current || e.pointerId !== dragRef.current.pointerId) return;
+      dragRef.current = null;
+      setIsDragging(false);
+      setDragOffset(0);
+    },
+    [],
+  );
   // Live position is isolated from the player context (see usePlaybackTime).
   const { currentTime, duration } = usePlaybackTime();
   const { mode } = useDataMode();
@@ -554,10 +635,22 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
 
   return (
     <div
+      ref={overlayRef}
       data-theme-region="legacy-dark"
       className={`shubhu-ui-controls fixed inset-0 z-[70] h-[100dvh] bg-[var(--background)] text-white select-none overflow-hidden overflow-x-hidden ${
         closing ? "shubhu-np-exit" : "shubhu-np-enter"
       }`}
+      style={
+        isDragging && dragOffset > 0
+          ? {
+              transform: `translateY(${dragOffset}px) scale(${Math.max(0.92, 1 - dragOffset * 0.0004)})`,
+              borderRadius: `${Math.min(24, dragOffset * 0.15)}px`,
+              opacity: Math.max(0.5, 1 - dragOffset * 0.001),
+              transition: "none",
+              willChange: "transform, opacity",
+            }
+          : undefined
+      }
     >
       {/* Blurred cover background, faded on song change */}
       <div key={currentTrack.id} className="absolute inset-0 shubhu-bg-fade pointer-events-none">
@@ -576,8 +669,15 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
       {/* Inner rounded frame */}
       <div className="shubhu-np-frame relative z-10 h-full w-full md:p-3">
         <div className="flex h-full w-full flex-col overflow-hidden overscroll-contain rounded-none md:rounded-3xl border-0 md:border md:border-white/10 bg-black/25 backdrop-blur-sm">
-          {/* Top bar */}
-          <header className="flex items-center justify-between px-4 sm:px-6 py-3 shrink-0">
+          {/* Top bar — drag handle on desktop */}
+          <header
+            className="flex items-center justify-between px-4 sm:px-6 py-3 shrink-0 md:cursor-grab md:active:cursor-grabbing"
+            onPointerDown={handleDragPointerDown}
+            onPointerMove={handleDragPointerMove}
+            onPointerUp={handleDragPointerUp}
+            onPointerCancel={handleDragPointerCancel}
+            style={{ touchAction: "none" }}
+          >
             <button
               onClick={onClose}
               className="p-2 rounded-full text-neutral-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"

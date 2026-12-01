@@ -16,13 +16,23 @@ type Listener = (mode: DataMode) => void;
 const listeners = new Set<Listener>();
 let activeMode: DataMode | null = null;
 let storageBound = false;
+let hydrated = false;
 
 export function normaliseDataMode(value: string | null | undefined): DataMode {
   return value === "low" ? "low" : DEFAULT_DATA_MODE;
 }
 
+export function markDataModeHydrated(): void {
+  if (hydrated) return;
+  hydrated = true;
+  const stored = readStoredMode();
+  if (activeMode !== stored) {
+    emit(stored);
+  }
+}
+
 function readStoredMode(): DataMode {
-  if (typeof window === "undefined") return DEFAULT_DATA_MODE;
+  if (typeof window === "undefined" || !hydrated) return DEFAULT_DATA_MODE;
   // The pre-paint script in layout.tsx writes this before React hydrates, so
   // non-React callers get the saved mode even before the first effect runs.
   const bootstrap = window.document.documentElement.getAttribute("data-data-mode");
@@ -49,6 +59,7 @@ function onStorage(event: StorageEvent) {
 
 /** Current mode for non-React callers, including before the first render. */
 export function getActiveDataMode(): DataMode {
+  if (!hydrated) return DEFAULT_DATA_MODE;
   if (activeMode === null) activeMode = readStoredMode();
   return activeMode;
 }
@@ -62,15 +73,13 @@ export function subscribeDataMode(listener: Listener): () => void {
     storageBound = true;
   }
 
-  // Give the new subscriber the current value without a separate effect.
-  listener(getActiveDataMode());
-
   return () => {
     listeners.delete(listener);
   };
 }
 
 export function setActiveDataMode(next: DataMode): void {
+  hydrated = true;
   try {
     if (typeof window !== "undefined") {
       window.localStorage.setItem(DATA_MODE_STORAGE_KEY, next);

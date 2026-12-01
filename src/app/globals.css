@@ -1438,16 +1438,43 @@ html {
 
 /* Row actions hide until hover for pointer users. Keyboard users must see the
    same control the moment it takes focus, so reveal the whole action set on
-   :focus-within instead of leaving a tab stop on an invisible icon. */
-.shubhu-row-in:focus-within .shubhu-like-btn,
-.shubhu-row-in:focus-within button[title="More options"],
-.shubhu-row-in:focus-within .shubhu-row-action-hidden {
+   :has(:focus-visible) instead of :focus-within: a mouse click also focuses a
+   button, and :focus-within would then leave that row's icons stuck visible
+   while another row is hovered. */
+.shubhu-row-in:has(:focus-visible) .shubhu-like-btn,
+.shubhu-row-in:has(:focus-visible) button[title="More options"],
+.shubhu-row-in:has(:focus-visible) .shubhu-row-action-hidden {
   opacity: 1 !important;
   pointer-events: auto !important;
 }
 
-.shubhu-row-in:focus-within .shubhu-row-action-hidden {
+.shubhu-row-in:has(:focus-visible) .shubhu-row-action-hidden {
   display: block !important;
+}
+
+/* The playing row keeps its own green identity instead of looking like any
+   hovered row. Hover deepens the same tint, so the two states never collide. */
+.shubhu-row-playing {
+  background-image: linear-gradient(
+    90deg,
+    rgba(52, 211, 153, 0.16) 0%,
+    rgba(52, 211, 153, 0.05) 55%,
+    rgba(52, 211, 153, 0) 100%
+  );
+  border-color: rgba(52, 211, 153, 0.32) !important;
+  box-shadow:
+    inset 3px 0 0 0 #34d399,
+    0 0 22px -8px rgba(52, 211, 153, 0.5);
+}
+
+.shubhu-row-playing:hover {
+  background-image: linear-gradient(
+    90deg,
+    rgba(52, 211, 153, 0.24) 0%,
+    rgba(52, 211, 153, 0.08) 55%,
+    rgba(52, 211, 153, 0) 100%
+  );
+  border-color: rgba(52, 211, 153, 0.45) !important;
 }
 
 /* Remote cover art can be blocked or slow (offline phones, strict networks).
@@ -1748,18 +1775,22 @@ img[src*="maxresdefault"] {
 
 .shubhu-playmorph > svg {
   transition:
-    opacity 200ms ease,
-    transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    opacity 110ms ease-out,
+    transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
+/* The outgoing glyph clears out first: if both faded at once, the triangle and
+   the two bars overlapped mid-swap and read as one cut, broken icon. */
 .shubhu-playmorph > svg[data-resting="hidden"] {
   opacity: 0;
-  transform: scale(0.5) rotate(-30deg);
+  transform: scale(0.55) rotate(-40deg);
+  transition-delay: 0ms;
 }
 
 .shubhu-playmorph > svg[data-resting="shown"] {
   opacity: 1;
   transform: scale(1) rotate(0deg);
+  transition-delay: 110ms;
 }
 
 /* ═══ REORDERABLE QUEUE ROWS ═════════════════════════════════════════════ */

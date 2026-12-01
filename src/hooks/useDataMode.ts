@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import {
   getActiveDataMode as readDataMode,
   setActiveDataMode,
   subscribeDataMode,
+  markDataModeHydrated,
   DEFAULT_DATA_MODE,
   type DataMode,
 } from "@/lib/dataMode";
@@ -14,6 +15,7 @@ export {
   DATA_MODE_STORAGE_KEY,
   DEFAULT_DATA_MODE,
   getActiveDataMode,
+  markDataModeHydrated,
 } from "@/lib/dataMode";
 
 /**
@@ -25,6 +27,10 @@ export function useDataMode(): {
   mode: DataMode;
   setMode: (mode: DataMode) => void;
 } {
+  useEffect(() => {
+    markDataModeHydrated();
+  }, []);
+
   const mode = useSyncExternalStore(
     subscribeDataMode,
     readDataMode,

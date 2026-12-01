@@ -1,4 +1,4 @@
-import { getActiveDataMode, setActiveDataMode } from "./dataMode";
+import { getActiveDataMode, markDataModeHydrated, setActiveDataMode } from "./dataMode";
 
 /**
  * Shared image-quality preference.
@@ -27,9 +27,17 @@ type Listener = (quality: ImageQuality) => void;
 const listeners = new Set<Listener>();
 let activeQuality: ImageQuality | null = null;
 let eventsBound = false;
+let hydrated = false;
 
 export function normaliseImageQuality(value: string | null | undefined): ImageQuality {
   return value === "data-saver" || value === "high" ? value : DEFAULT_IMAGE_QUALITY;
+}
+
+export function markImageQualityHydrated(): void {
+  if (hydrated) return;
+  hydrated = true;
+  markDataModeHydrated();
+  syncFromStorage();
 }
 
 /**
@@ -38,7 +46,7 @@ export function normaliseImageQuality(value: string | null | undefined): ImageQu
  * chose it keep the same artwork instead of silently jumping to balanced.
  */
 function readStoredQuality(): ImageQuality {
-  if (typeof window === "undefined") return DEFAULT_IMAGE_QUALITY;
+  if (typeof window === "undefined" || !hydrated) return DEFAULT_IMAGE_QUALITY;
   try {
     const stored = window.localStorage.getItem(IMAGE_QUALITY_STORAGE_KEY);
     if (stored === "data-saver" || stored === "balanced" || stored === "high") return stored;
@@ -78,6 +86,7 @@ function bindWindowEvents() {
 
 /** Current quality for non-React callers, available before the first render. */
 export function getActiveImageQuality(): ImageQuality {
+  if (!hydrated) return DEFAULT_IMAGE_QUALITY;
   if (activeQuality === null) activeQuality = readStoredQuality();
   return activeQuality;
 }
@@ -93,6 +102,7 @@ export function subscribeImageQuality(listener: Listener): () => void {
 }
 
 export function setActiveImageQuality(next: ImageQuality): void {
+  hydrated = true;
   const normalised = normaliseImageQuality(next);
   try {
     if (typeof window !== "undefined") {

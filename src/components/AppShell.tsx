@@ -10,6 +10,8 @@ import { UserProfileModal } from "@/components/UserProfileModal";
 import { CreatePlaylistModal } from "@/components/CreatePlaylistModal";
 import { AppShellContext, type AppShellContextValue } from "@/context/AppShellContext";
 import { usePlayer } from "@/context/PlayerContext";
+import { markImageQualityHydrated } from "@/lib/imageQuality";
+import { markDataModeHydrated } from "@/lib/dataMode";
 import type { Track } from "@/lib/types";
 import {
   DEFAULT_SHELL_VIEW,
@@ -53,6 +55,11 @@ export function AppShell({
   // Desktop opens with the full library visible; narrow windows collapse it
   // after mount so the content column never gets squeezed.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  useEffect(() => {
+    markImageQualityHydrated();
+    markDataModeHydrated();
+  }, []);
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 1180px)").matches) {
