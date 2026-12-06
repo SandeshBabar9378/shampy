@@ -41,6 +41,15 @@ export interface SavedPlaylist {
   trackCount: number;
 }
 
+/** An album the listener saved to their Library (local-only, like followed artists). */
+export interface SavedAlbum {
+  id: string;
+  title: string;
+  author: string;
+  thumbnail: string;
+  trackCount: number;
+}
+
 export interface FollowedArtist {
   browseId: string;
   name: string;

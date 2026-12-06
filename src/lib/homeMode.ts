@@ -1,13 +1,14 @@
 /**
- * Mobile Home layout preference (Old / New).
+ * Mobile Home layout preference (Old / New / Apple).
  *
  * Mirrors `dataMode.ts`: no React import so non-React callers can read it, and
  * React subscribes through `useHomeMode`. "new" is the current MobileHome
  * layout and is the default, so existing users keep exactly what they have.
- * "old" renders the committed legacy layout from `MobileHomeOld.tsx`.
+ * "old" renders the committed legacy layout from `MobileHomeOld.tsx`; "apple"
+ * renders the separate Apple-inspired phone layout from `MobileHomeApple.tsx`.
  */
 
-export type HomeMode = "old" | "new";
+export type HomeMode = "old" | "new" | "apple";
 
 export const HOME_MODE_STORAGE_KEY = "shubhu_home_mode";
 export const DEFAULT_HOME_MODE: HomeMode = "new";
@@ -19,7 +20,7 @@ let activeMode: HomeMode | null = null;
 let storageBound = false;
 
 export function normaliseHomeMode(value: string | null | undefined): HomeMode {
-  return value === "old" ? "old" : DEFAULT_HOME_MODE;
+  return value === "old" || value === "new" || value === "apple" ? value : DEFAULT_HOME_MODE;
 }
 
 function readStoredMode(): HomeMode {
@@ -27,7 +28,7 @@ function readStoredMode(): HomeMode {
   // layout.tsx writes this before React hydrates, so non-React callers get the
   // saved mode even before the first effect runs.
   const bootstrap = window.document.documentElement.getAttribute("data-home-mode");
-  if (bootstrap === "old" || bootstrap === "new") return bootstrap;
+  if (bootstrap === "old" || bootstrap === "new" || bootstrap === "apple") return bootstrap;
   try {
     return normaliseHomeMode(window.localStorage.getItem(HOME_MODE_STORAGE_KEY));
   } catch {

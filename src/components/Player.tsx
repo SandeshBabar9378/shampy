@@ -134,6 +134,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
     seek, setVolume, toggleMute, toggleShuffle, toggleRepeat, toggleLike,
     mobileExpanded, setMobileExpanded, playlists, addToPlaylist,
     sleepEndsAt, sleepRemainingSeconds, sleepAtEndOfSong, sleepTimerNotice,
+    crossfade, setCrossfade,
   } = usePlayer();
   // Live position comes from the isolated clock so time ticks do not rebuild
   // the whole player context.
@@ -397,8 +398,52 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
           </div>
         </div>
 
-        {/* RIGHT — volume + controls */}
+        {/* RIGHT — volume + crossfade + controls */}
         <div className={`flex items-center justify-end gap-1.5 lg:gap-2 min-w-0 ${panelsOpen ? "shrink-0" : "flex-1"} ${compactPlayer || panelsOpen ? "" : "w-[28%]"}`}>
+          {/* Crossfade toggle */}
+          <div className="relative flex shrink-0 items-center gap-2">
+            <button
+              onClick={() => setCrossfade(crossfade === null ? 5 : null)}
+              title={crossfade === null ? "Enable crossfade" : "Disable crossfade"}
+              className="p-1 rounded-md cursor-pointer hover:bg-neutral-800 transition-colors"
+              style={{ color: crossfade === null ? "white" : "emerald-400" }}
+            >
+              {crossfade === null ? (
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M9 18l6-6-6-6" />
+                </svg>
+              ) : (
+                <svg className="w-4 h-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M9 18l6-6-6-6" />
+                  <circle cx="3" cy="3" r="2" />
+                  <circle cx="21" cy="3" r="2" />
+                </svg>
+              )}
+            </button>
+            <span className="text-[10px] text-neutral-400">{crossfade === null ? "OFF" : crossfade + "s"}</span>
+          </div>
+
+          {/* Crossfade slider - visible only when crossfade is enabled */}
+          {crossfade !== null && (
+            <div className="mt-1 w-full">
+              <label className="text-[10px] text-neutral-400 mb-1 block">
+                Crossfade duration
+              </label>
+              <input
+                type="range"
+                min={0}
+                max={10}
+                step={0.5}
+                value={crossfade}
+                onChange={(e) => setCrossfade(Number(e.target.value))}
+                style={{
+                  background: `linear-gradient(to right, var(--theme-accent) ${crossfade != null ? (crossfade / 10) * 100 : 0}%, var(--theme-slider-track) ${crossfade != null ? (crossfade / 10) * 100 : 0}%)`,
+                }}
+                className="w-full h-2 rounded-full appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:cursor-pointer [&::-webkit-slider-thumb]:transition-transform [&::-webkit-slider-thumb]:hover:scale-125"
+              />
+            </div>
+          )}
+
           <div ref={volumeControlRef} className="relative flex shrink-0">
             <button
               onClick={() => setIsVolumeOpen((open) => !open)}

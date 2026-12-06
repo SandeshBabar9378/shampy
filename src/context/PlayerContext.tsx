@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState, useRef } from "react";
-import { Track, Playlist, UserProfile, SavedPlaylist, FollowedArtist } from "@/lib/types";
+import { Track, Playlist, UserProfile, SavedPlaylist, SavedAlbum, FollowedArtist } from "@/lib/types";
 import { CURATED_TRACKS } from "@/lib/musicProvider";
 import { getSimilarSongs } from "@/lib/similarity";
 import { getDefaultArtworkFallbackUrl } from "@/lib/artwork";
@@ -175,6 +175,7 @@ interface PlayerContextType {
   likedSongIds: Set<string>;
   playlists: Playlist[];
   savedPlaylists: SavedPlaylist[];
+  savedAlbums: SavedAlbum[];
   followedArtists: FollowedArtist[];
   theme: ThemeId;
   setTheme: (theme: ThemeId) => void;
@@ -185,6 +186,8 @@ interface PlayerContextType {
   sleepRemainingSeconds: number;
   sleepAtEndOfSong: boolean;
   sleepTimerNotice: string | null;
+  crossfade: number | null; // in seconds, null means off
+  setCrossfade: (duration: number | null) => void;
   setPlaybackRate: (rate: number) => void;
   setMobileExpanded: (v: boolean) => void;
   setAppQueue: (newQueue: Track[]) => void;
@@ -211,6 +214,8 @@ interface PlayerContextType {
   deletePlaylist: (playlistId: string) => Promise<void>;
   removeFromPlaylist: (playlistId: string, trackId: string) => Promise<void>;
   toggleSavedPlaylist: (playlist: SavedPlaylist) => void;
+  /** Save / unsave an album in the Library (local-only). */
+  toggleSavedAlbum: (album: SavedAlbum) => void;
   toggleFollowArtist: (artist: FollowedArtist) => void;
   /** Songs in the account's synced Downloads list (on any device). */
   downloads: Track[];
@@ -289,6 +294,7 @@ const LIBRARY_CACHE_KEYS = [
   "shubhu_playlists",
   "playlists",
   "savedPlaylists",
+  "savedAlbums",
   "shubhu_followed_artists",
   "recentlyPlayed",
   "shubhu_downloads",
@@ -373,6 +379,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [sleepAtEndOfSong, setSleepAtEndOfSong] = useState(false);
   const [sleepTimerNotice, setSleepTimerNotice] = useState<string | null>(null);
 
+  // Crossfade settings (stored in localStorage for persistence)
+  const storedCrossfade = lsGetJSON<number | null>("shubhu_crossfade", null);
+  const [crossfade, setCrossfade] = useState<number | null>(storedCrossfade ?? null);
+  useEffect(() => {
+    if (crossfade !== storedCrossfade) {
+      lsSetIfChanged("shubhu_crossfade", crossfade !== null ? String(crossfade) : "null");
+    }
+  }, [crossfade]);
+
   // Initialise liked songs from localStorage immediately (SSR-safe lazy init)
   const [likedSongIds, setLikedSongIds] = useState<Set<string>>(() => {
     if (typeof window === "undefined") return new Set<string>();
@@ -392,6 +407,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [savedPlaylists, setSavedPlaylists] = useState<SavedPlaylist[]>(() => {
     if (typeof window === "undefined") return [];
     const stored = lsGetJSON<SavedPlaylist[]>("savedPlaylists", []);
+    return Array.isArray(stored) ? stored : [];
+  });
+
+  // Saved albums (local-only, same storage approach as saved playlists)
+  const [savedAlbums, setSavedAlbums] = useState<SavedAlbum[]>(() => {
+    if (typeof window === "undefined") return [];
+    const stored = lsGetJSON<SavedAlbum[]>("savedAlbums", []);
     return Array.isArray(stored) ? stored : [];
   });
 
@@ -2029,6 +2051,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  // ── Save / unsave an album (de-duplicated by album id) ───────────────────
+  const toggleSavedAlbum = (album: SavedAlbum) => {
+    const exists = savedAlbums.some((a) => a.id === album.id);
+    const updated = exists
+      ? savedAlbums.filter((a) => a.id !== album.id)
+      : [
+          ...savedAlbums,
+          {
+            id: album.id,
+            title: album.title,
+            author: album.author,
+            thumbnail: album.thumbnail,
+            trackCount: album.trackCount,
+          },
+        ];
+    setSavedAlbums(updated);
+    lsSet("savedAlbums", JSON.stringify(updated));
+  };
+
   // ── Follow / unfollow an artist (de-duplicated by browseId) ───────────────
   const toggleFollowArtist = (artist: FollowedArtist) => {
     if (!artist.browseId) return;
@@ -2294,16 +2335,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         currentTrack, isPlaying, queue, currentIndex,
         currentTime, duration, volume, isMuted,
         isShuffle, isRepeat, isResolving,
-        user, likedSongIds, playlists, savedPlaylists,
+        user, likedSongIds, playlists, savedPlaylists, savedAlbums,
         followedArtists, theme, mobileExpanded, playbackRate, availableRates,
         sleepEndsAt, sleepRemainingSeconds, sleepAtEndOfSong, sleepTimerNotice,
+        crossfade, setCrossfade,
         setPlaybackRate, setMobileExpanded, setAppQueue, playNext,
         playTrack, playShuffledQueue, togglePlay, nextTrack, prevTrack,
         seek, setVolume, toggleMute, toggleShuffle, toggleRepeat,
         selectSleepTimer, cancelSleepTimer,
         toggleLike, updateUser, refreshLibrary, createPlaylist, addToPlaylist,
         updatePlaylist, deletePlaylist, removeFromPlaylist, toggleSavedPlaylist,
-        toggleFollowArtist, setTheme,
+        toggleSavedAlbum, toggleFollowArtist, setTheme,
         downloads, offlineIds, downloadProgress, downloadJobs, downloadRecords,
         downloadCollections: downloadCollectionsState,
         downloadBatches, downloadOnline, playbackError, clearPlaybackError,

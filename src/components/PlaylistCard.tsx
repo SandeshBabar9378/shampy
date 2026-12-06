@@ -14,9 +14,11 @@ interface PlaylistCardProps {
   className?: string;
   /** Compact grid card used in the phone Library, where full-size cards are too big. */
   compact?: boolean;
+  /** Small tag on the artwork (e.g. "Album") so mixed Library cards stay distinct. */
+  badge?: string;
 }
 
-export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className = "", compact = false }: PlaylistCardProps) {
+export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className = "", compact = false, badge }: PlaylistCardProps) {
   const getPlaylistTrackCount = (playlistId: string): number => {
     if (typeof window === "undefined") return playlist.tracks?.length ?? playlist.trackCount ?? 0;
     try {
@@ -42,6 +44,12 @@ export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className
           fallbackCoverUrl={playlist.coverUrl}
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
         />
+
+        {badge && (
+          <span className="absolute left-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white backdrop-blur-sm">
+            {badge}
+          </span>
+        )}
 
         {onPlay && (
           <button

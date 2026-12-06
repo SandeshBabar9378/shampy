@@ -119,12 +119,15 @@ const dataModeBootstrap = `
 })();
 `;
 
-// Same pre-paint treatment for the Old / New phone-Home preference.
+// Same pre-paint treatment for the Old / New / Apple phone-Home preference.
 const homeModeBootstrap = `
 (function () {
   var stored = null;
   try { stored = localStorage.getItem(${JSON.stringify(HOME_MODE_STORAGE_KEY)}); } catch (e) {}
-  document.documentElement.setAttribute('data-home-mode', stored === 'old' ? 'old' : 'new');
+  document.documentElement.setAttribute(
+    'data-home-mode',
+    stored === 'old' ? 'old' : stored === 'apple' ? 'apple' : 'new'
+  );
 })();
 `;
 

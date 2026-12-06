@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   Check,
@@ -9,7 +9,6 @@ import {
   Smartphone,
   User,
   Fingerprint,
-  Settings as SettingsIcon,
   Laptop,
   Crown,
   Copy,
@@ -92,7 +91,7 @@ const IMAGE_QUALITY_OPTIONS: {
 ];
 
 const HOME_MODE_OPTIONS: {
-  id: "old" | "new";
+  id: "old" | "new" | "apple";
   name: string;
   description: string;
 }[] = [
@@ -105,6 +104,11 @@ const HOME_MODE_OPTIONS: {
     id: "new",
     name: "New",
     description: "The Home layout you see today",
+  },
+  {
+    id: "apple",
+    name: "Apple",
+    description: "Apple-style Home layout",
   },
 ];
 
@@ -151,7 +155,7 @@ interface MobileCardProps {
 /** Glassmorphism card used only by the mobile Settings layout. */
 function MobileCard({ id, icon, title, subtitle, action, children }: MobileCardProps) {
   return (
-    <section id={id} className="shubhu-card-surface relative scroll-mt-4 overflow-hidden rounded-3xl border p-4 shadow-[0_16px_40px_-24px_rgba(var(--mp-shadow-rgb),0.9)] ring-1 ring-inset ring-[var(--theme-border)] backdrop-blur-xl">
+    <section id={id} className="shubhu-card-surface relative scroll-mt-[84px] overflow-hidden rounded-3xl border p-4 shadow-[0_16px_40px_-24px_rgba(var(--mp-shadow-rgb),0.9)] ring-1 ring-inset ring-[var(--theme-border)] backdrop-blur-xl">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[linear-gradient(135deg,rgba(var(--mp-ink-rgb),0.055),transparent_55%)]"
@@ -186,6 +190,10 @@ export default function SettingsPage() {
   const [selectedAvatar, setSelectedAvatar] = useState(AVATAR_OPTIONS[0]);
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [activeSection, setActiveSection] = useState("install");
+  // Ignore scroll-spy updates while a chip jump is still animating.
+  const scrollJumpUntil = useRef(0);
+  const mobileNavRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -193,6 +201,45 @@ export default function SettingsPage() {
       setSelectedAvatar(user?.avatar || AVATAR_OPTIONS[0]);
     });
   }, [user?.username, user?.avatar]);
+
+  // Keep the section chips in sync with the part of the page on screen.
+  useEffect(() => {
+    const sections = Array.from(document.querySelectorAll<HTMLElement>("section[id]")).filter(
+      (section) => section.getClientRects().length > 0,
+    );
+    if (sections.length === 0) return;
+
+    let scrollEl = sections[0].parentElement;
+    while (scrollEl && scrollEl !== document.body) {
+      if (/(auto|scroll)/.test(getComputedStyle(scrollEl).overflowY)) break;
+      scrollEl = scrollEl.parentElement;
+    }
+    if (!scrollEl || scrollEl === document.body) return;
+    const scroller: HTMLElement = scrollEl;
+
+    const syncActiveSection = () => {
+      if (Date.now() < scrollJumpUntil.current) return;
+      const marker = scroller.getBoundingClientRect().top + 140;
+      let current = sections[0].id;
+      for (const section of sections) {
+        if (section.getBoundingClientRect().top <= marker) current = section.id;
+      }
+      setActiveSection(current);
+    };
+
+    scroller.addEventListener("scroll", syncActiveSection, { passive: true });
+    return () => scroller.removeEventListener("scroll", syncActiveSection);
+  }, []);
+
+  // Keep the highlighted chip visible in the horizontal strip.
+  useEffect(() => {
+    const nav = mobileNavRef.current;
+    if (!nav) return;
+    const chip = nav.querySelector<HTMLElement>(`[data-section="${activeSection}"]`);
+    if (!chip) return;
+    const left = chip.offsetLeft - (nav.clientWidth - chip.offsetWidth) / 2;
+    nav.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+  }, [activeSection]);
 
   const handleCancel = () => {
     setUsername(user?.username || "");
@@ -232,6 +279,29 @@ export default function SettingsPage() {
     }
   };
 
+  /**
+   * Section jumps scroll in place. Plain `#hash` links pushed a history entry,
+   * so pressing Back after a jump stayed on Settings instead of leaving.
+   */
+  const scrollToSection = (id: string) => {
+    const candidates = Array.from(document.querySelectorAll<HTMLElement>(`[id="${id}"]`));
+    const target =
+      candidates.find((element) => element.getClientRects().length > 0) ?? candidates[0];
+    if (!target) return;
+    scrollJumpUntil.current = Date.now() + 900;
+    setActiveSection(id);
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  /** Leave Settings even when it was opened directly (no history to pop). */
+  const goBack = () => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+      return;
+    }
+    router.push("/");
+  };
+
   const currentTheme = THEMES.find((option) => option.id === theme) ?? THEMES[1];
 
   return (
@@ -246,40 +316,64 @@ export default function SettingsPage() {
           className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full bg-emerald-500/20 blur-3xl"
         />
 
-        <header className="shubhu-app-header relative z-10 flex shrink-0 items-center gap-3 px-4 pb-2 pt-[max(1rem,env(safe-area-inset-top))]">
+        <header className="shubhu-app-header relative z-10 flex shrink-0 items-center gap-3 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
           <button
-            onClick={() => router.back()}
+            onClick={goBack}
             aria-label="Back"
             title="Back"
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-neutral-800/70 bg-neutral-950/50 text-neutral-300 backdrop-blur-xl transition active:scale-95 cursor-pointer"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-neutral-800/70 bg-neutral-950/50 text-neutral-300 backdrop-blur-xl transition active:scale-95 cursor-pointer"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
-          <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/25">
-            <SettingsIcon className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-[20px] font-semibold leading-tight tracking-tight text-white">Settings</h1>
-            <p className="truncate text-[12px] text-neutral-400">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-[26px] font-bold leading-none tracking-[-0.02em] text-white">Settings</h1>
+            <p className="mt-1.5 truncate text-[12px] text-neutral-400">
               Make Shubhu sound and feel like yours
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => scrollToSection("profile")}
+            aria-label="Go to your profile"
+            title="Your profile"
+            className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full border border-neutral-800/70 bg-neutral-900 transition active:scale-95 cursor-pointer"
+          >
+            <img src={selectedAvatar} alt="" className="h-full w-full object-cover" />
+          </button>
         </header>
 
-        <div className="relative z-10 min-h-0 flex-1 overflow-y-auto scroll-smooth">
-          <nav aria-label="Settings sections" className="mb-3 flex gap-2 overflow-x-auto px-4 pb-1 scrollbar-none">
-            {MOBILE_NAV.map(({ id, label, icon: Icon }) => (
-              <a
-                key={id}
-                href={`#${id}`}
-                className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-neutral-800/70 bg-neutral-950/50 px-3.5 text-xs font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:text-white"
-              >
-                <Icon className="h-3.5 w-3.5 text-emerald-400" />
-                {label}
-              </a>
-            ))}
-          </nav>
-          <div className="space-y-3.5 px-4 pb-[calc(env(safe-area-inset-bottom)_+_1.5rem)] pt-1">
+        <div className="relative z-10 min-h-0 flex-1 overflow-y-auto scroll-smooth scrollbar-none">
+          <div className="sticky top-0 z-30 bg-[var(--background)]/85 px-4 pb-2 pt-1 backdrop-blur-xl">
+            <nav
+              ref={mobileNavRef}
+              aria-label="Settings sections"
+              className="flex gap-2 overflow-x-auto pb-0.5 scrollbar-none"
+            >
+              {MOBILE_NAV.map(({ id, label, icon: Icon }) => {
+                const active = activeSection === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => scrollToSection(id)}
+                    data-section={id}
+                    aria-current={active ? "true" : undefined}
+                    className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border px-3.5 text-xs font-medium transition-colors cursor-pointer ${
+                      active
+                        ? "border-emerald-400/40 bg-emerald-500/15 text-white"
+                        : "border-neutral-800/70 bg-neutral-950/50 text-neutral-300 hover:border-neutral-700 hover:text-white"
+                    }`}
+                  >
+                    <Icon
+                      className={`h-3.5 w-3.5 ${active ? "text-emerald-300" : "text-emerald-400"}`}
+                    />
+                    {label}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+          <div className="space-y-3.5 px-4 pb-[calc(env(safe-area-inset-bottom)_+_8.5rem)] pt-3">
             {/* Get the App */}
             <MobileCard
               id="install"
@@ -391,7 +485,7 @@ export default function SettingsPage() {
               title="Data usage"
               subtitle="Choose artwork quality and how much data Shubhu uses"
             >
-              <div className="grid grid-cols-3 gap-2">
+              <div className="space-y-2">
                 {IMAGE_QUALITY_OPTIONS.map((option) => {
                   const selected = quality === option.id;
                   return (
@@ -400,44 +494,59 @@ export default function SettingsPage() {
                       type="button"
                       onClick={() => setQuality(option.id)}
                       aria-pressed={selected}
-                      title={option.description}
-                      className={`relative min-w-0 rounded-2xl border p-2.5 text-left transition-all cursor-pointer ${
+                      className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
                         selected
-                          ? "border-emerald-400 bg-emerald-500/[0.07] ring-2 ring-emerald-500/40"
-                          : "border-neutral-800/80 bg-neutral-950/40 active:scale-[0.98]"
+                          ? "border-emerald-400/70 bg-emerald-500/[0.08] ring-1 ring-emerald-500/30"
+                          : "border-neutral-800/80 bg-neutral-950/40 active:scale-[0.99]"
                       }`}
                     >
-                      <span className="flex items-center gap-1.5">
+                      <span
+                        className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${
+                          selected
+                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
+                            : "border-neutral-800 bg-neutral-900/60 text-neutral-500"
+                        }`}
+                      >
+                        <Gauge className="h-4 w-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
                         <span
-                          className={`h-2 w-2 shrink-0 rounded-full ${selected ? "bg-emerald-400" : "bg-neutral-500"}`}
-                        />
-                        <span className={`text-[12px] font-semibold ${selected ? "text-white" : "text-neutral-300"}`}>
+                          className={`block truncate text-[13px] font-semibold ${
+                            selected ? "text-white" : "text-neutral-200"
+                          }`}
+                        >
                           {option.name}
                         </span>
-                      </span>
-                      <span className="mt-1 block text-[10px] leading-snug text-neutral-500">
-                        {option.description}
-                      </span>
-                      {selected ? (
-                        <span className="absolute right-2 top-2 grid h-5 w-5 place-items-center rounded-full bg-emerald-500 text-[var(--theme-accent-contrast)] shadow">
-                          <Check className="h-3 w-3" />
+                        <span className="mt-0.5 block text-[11px] leading-snug text-neutral-500">
+                          {option.description}
                         </span>
-                      ) : null}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-colors ${
+                          selected
+                            ? "border-emerald-400 bg-emerald-500 text-[var(--theme-accent-contrast)]"
+                            : "border-neutral-700 text-transparent"
+                        }`}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
                     </button>
                   );
                 })}
               </div>
             </MobileCard>
 
-            {/* Home layout — phone only. Both options are live: "Old" is the
-                committed legacy Home, "New" is today's rebuild. */}
+            {/* Home layout — phone only. All three options are live: "Old" is
+                the committed legacy Home, "New" is today's rebuild, "Apple"
+                is the separate Apple-inspired phone layout. */}
             <MobileCard
               id="home-layout"
               icon={<Layers className="h-5 w-5" />}
               title="Home layout"
               subtitle="Pick which Home screen Shubhu opens"
             >
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-3 gap-2">
                 {HOME_MODE_OPTIONS.map((option) => {
                   const selected = homeMode === option.id;
                   return (
@@ -447,13 +556,13 @@ export default function SettingsPage() {
                       onClick={() => setHomeMode(option.id)}
                       aria-pressed={selected}
                       title={option.description}
-                      className={`relative min-w-0 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                      className={`relative min-w-0 rounded-2xl border p-3 pr-7 text-left transition-all cursor-pointer ${
                         selected
                           ? "border-emerald-400 bg-emerald-500/[0.07] ring-2 ring-emerald-500/40"
                           : "border-neutral-800/80 bg-neutral-950/40 active:scale-[0.98]"
                       }`}
                     >
-                      <span className="flex items-center gap-1.5">
+                      <span className="flex items-center gap-1.5 pr-6">
                         <span
                           className={`h-2 w-2 shrink-0 rounded-full ${selected ? "bg-emerald-400" : "bg-neutral-500"}`}
                         />
@@ -643,7 +752,7 @@ export default function SettingsPage() {
       <header className="shubhu-app-header relative z-20 shrink-0 border-b backdrop-blur-xl">
         <div className="mx-auto flex h-16 w-full max-w-6xl items-center gap-3 px-4 sm:h-[72px] sm:gap-4 sm:px-6">
           <button
-            onClick={() => router.back()}
+            onClick={goBack}
             aria-label="Back"
             title="Back"
             className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-neutral-800/70 bg-neutral-950/50 text-neutral-400 transition-colors hover:border-neutral-700 hover:text-white cursor-pointer"
@@ -677,14 +786,15 @@ export default function SettingsPage() {
           {/* Mobile quick navigation */}
           <nav aria-label="Settings sections" className="mb-4 flex gap-2 overflow-x-auto pb-1 scrollbar-none lg:hidden">
             {NAV.map(({ id, label, icon: Icon }) => (
-              <a
+              <button
                 key={id}
-                href={`#${id}`}
-                className="inline-flex shrink-0 items-center gap-2 rounded-full border border-neutral-800/70 bg-neutral-950/50 px-3.5 py-2 text-xs font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:text-white"
+                type="button"
+                onClick={() => scrollToSection(id)}
+                className="inline-flex shrink-0 items-center gap-2 rounded-full border border-neutral-800/70 bg-neutral-950/50 px-3.5 py-2 text-xs font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:text-white cursor-pointer"
               >
                 <Icon className="h-3.5 w-3.5 text-emerald-400" />
                 {label}
-              </a>
+              </button>
             ))}
           </nav>
 
@@ -698,16 +808,17 @@ export default function SettingsPage() {
                   </p>
                   <div className="mt-2 space-y-1">
                     {NAV.map(({ id, label, icon: Icon }) => (
-                      <a
+                      <button
                         key={id}
-                        href={`#${id}`}
-                        className="group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-neutral-400 transition-colors hover:bg-neutral-900/60 hover:text-white"
+                        type="button"
+                        onClick={() => scrollToSection(id)}
+                        className="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-neutral-400 transition-colors hover:bg-neutral-900/60 hover:text-white cursor-pointer"
                       >
                         <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-neutral-800/70 bg-neutral-950/40 text-neutral-400 transition-colors group-hover:border-emerald-500/30 group-hover:text-emerald-400">
                           <Icon className="h-4 w-4" />
                         </span>
                         <span className="truncate">{label}</span>
-                      </a>
+                      </button>
                     ))}
                   </div>
                 </nav>

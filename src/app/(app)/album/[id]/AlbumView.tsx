@@ -6,6 +6,8 @@ import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
 import { useDetailBack } from "@/hooks/useDetailBack";
+import { useHomeMode } from "@/hooks/useHomeMode";
+import { AppleCollectionPage } from "@/components/mobile/AppleCollectionPage";
 import { TrackRow } from "@/components/TrackRow";
 import { DownloadStatusList } from "@/components/DownloadStatusList";
 import { Track } from "@/lib/types";
@@ -61,8 +63,12 @@ function testAlbumData(): AlbumData {
 
 export function AlbumView({ id }: { id: string }) {
   const { goBack: goDetailBack, label: detailBackLabel } = useDetailBack();
-  const { playTrack, downloadTracks, offlineIds } = usePlayer();
+  const { playTrack, downloadTracks, offlineIds, savedAlbums, toggleSavedAlbum } = usePlayer();
   const { mode } = useDataMode();
+  // Apple layout opt-in: phone only, and only while the saved Home layout is
+  // "apple". Every other combination keeps the committed page.
+  const { mode: homeMode } = useHomeMode();
+  const appleMobile = homeMode === "apple";
   // Header artwork follows the large tier; the hook re-renders on a change.
   useImageQuality();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
@@ -149,9 +155,60 @@ export function AlbumView({ id }: { id: string }) {
     }
   };
 
+  const albumArtwork =
+    getArtworkUrlForRole(album?.thumbnail || "", "large") || getDefaultArtworkFallbackUrl();
+  const isAlbumSaved = savedAlbums.some((saved) => saved.id === id);
+
+  /** "+" in the header: save the album to the Library (and take it back out). */
+  const toggleAlbumInLibrary = () => {
+    if (!album) return undefined;
+    toggleSavedAlbum({
+      id,
+      title: album.title,
+      author: album.author,
+      thumbnail: albumArtwork,
+      trackCount: album.tracks.length,
+    });
+    return isAlbumSaved ? "Removed from Library" : "Added to Library";
+  };
+
+  const totalMinutes = Math.round(tracks.reduce((sum, track) => sum + (track.duration || 0), 0) / 60);
+  const appleMeta = [
+    "Album",
+    tracks.find((track) => track.genre)?.genre,
+    tracks.length > 0 ? `${tracks.length} songs` : null,
+    totalMinutes > 0
+      ? `${Math.floor(totalMinutes / 60) > 0 ? `${Math.floor(totalMinutes / 60)} hr ` : ""}${totalMinutes % 60} min`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" • ");
+
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-neutral-900 via-neutral-950 to-[var(--background)]">
-      <main className="app-scroll-pad flex-1 overflow-y-auto px-4 sm:px-8 py-4 sm:py-6 scrollbar-thin scrollbar-thumb-neutral-800">
+      {appleMobile && album && (
+        <div className="sm:hidden flex-1 min-h-0">
+          <AppleCollectionPage
+            kind="album"
+            title={album.title}
+            author={album.author}
+            artwork={albumArtwork}
+            tracks={tracks}
+            meta={appleMeta}
+            onBack={goDetailBack}
+            onPlus={toggleAlbumInLibrary}
+            plusActive={isAlbumSaved}
+            plusLabel={isAlbumSaved ? "Remove from Library" : "Add to Library"}
+            onDownload={() => void handleDownloadAlbum()}
+            notice={downloadNotice}
+          />
+        </div>
+      )}
+      <main
+        className={`app-scroll-pad flex-1 overflow-y-auto px-4 sm:px-8 py-4 sm:py-6 scrollbar-thin scrollbar-thumb-neutral-800 ${
+          appleMobile && album ? "hidden sm:block" : ""
+        }`}
+      >
           <button
             type="button"
             onClick={goDetailBack}

@@ -39,11 +39,19 @@ import { PlaylistCollage } from "@/components/PlaylistCollage";
 import { MobileDownloads } from "@/components/MobileDownloads";
 import { MobileHome } from "@/components/home/MobileHome";
 import { MobileHomeOld } from "@/components/home/MobileHomeOld";
+import { MobileHomeApple } from "@/components/home/MobileHomeApple";
 import { useHomeMode } from "@/hooks/useHomeMode";
 import { TopSongsCoverflow } from "@/components/home/TopSongsCoverflow";
 import { DOWNLOAD_TEST_NOTE } from "@/lib/testDownloadProvider";
 import { readCachedHomeChart, writeCachedHomeChart } from "@/lib/homeChart";
 import { getDefaultArtworkFallbackUrl, getTrackArtworkFallbackUrl, getTrackArtworkUrl, getYouTubeArtworkUrl, normalizeArtworkUrl } from "@/lib/artwork";
+
+const LIBRARY_CHIPS = [
+  { key: "all", label: "All" },
+  { key: "playlists", label: "Playlists" },
+  { key: "artists", label: "Artists" },
+  { key: "albums", label: "Albums" },
+] as const;
 
 const LANGUAGE_PLAYLIST_MAP: Record<string, string[]> = {
   Hindi: [
@@ -104,7 +112,7 @@ const SearchResultRow = React.memo(function SearchResultRow({
 export default function Home() {
   const router = useRouter();
   const { currentView, setCurrentView, goBack, backLabel, searchQuery, setSearchQuery, searchSubmitNonce, submitSearch, openCreatePlaylist } = useAppShell();
-  const { user, playlists, savedPlaylists, likedSongIds, followedArtists, playTrack, playShuffledQueue, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks } = usePlayer();
+  const { user, playlists, savedPlaylists, savedAlbums, likedSongIds, followedArtists, playTrack, playShuffledQueue, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
   const { mode: homeMode } = useHomeMode();
@@ -149,6 +157,8 @@ export default function Home() {
   const [recentlyPlayed, setRecentlyPlayed] = useState<Track[]>([]);
   const [languagePreference, setLanguagePreference] = useState<string>("Hindi");
   const [mounted, setMounted] = useState(false);
+  // Phone Library filters: tapping chips narrows the view; none selected = All.
+  const [libraryFilters, setLibraryFilters] = useState<Array<"playlists" | "artists" | "albums">>([]);
 
   // Recently played + language preference (SSR-safe, runs only after mount)
   useEffect(() => {
@@ -756,6 +766,20 @@ export default function Home() {
         ? recentlyPlayed.slice(0, 8)
         : homeTracks.slice(0, 8);
   const displayPlaylists = communityHomePlaylists;
+  const libraryShowAll = libraryFilters.length === 0;
+  const showPlaylists = libraryShowAll || libraryFilters.includes("playlists");
+  const showArtists = libraryShowAll || libraryFilters.includes("artists");
+  const showAlbums = libraryShowAll || libraryFilters.includes("albums");
+  const toggleLibraryFilter = (key: "playlists" | "artists" | "albums") => {
+    setLibraryFilters((current) =>
+      current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
+    );
+  };
+  const hasLibraryMatches =
+    libraryShowAll ||
+    showPlaylists ||
+    (showAlbums && savedAlbums.length > 0) ||
+    (showArtists && followedArtists.length > 0);
 
   return (
     <>
@@ -764,11 +788,17 @@ export default function Home() {
           {/* ===================== HOME VIEW ===================== */}
           {currentView === "home" && (
             <>
-              {/* Phone-only Home: the saved Old/New preference picks the
-                  committed legacy layout or the current rebuild. Desktop is
-                  unaffected and keeps the existing layout. */}
+              {/* Phone-only Home: the saved Old/New/Apple preference picks the
+                  committed legacy layout, the current rebuild, or the separate
+                  Apple-inspired layout. Desktop is unaffected. */}
               <div className="sm:hidden">
-                {homeMode === "old" ? <MobileHomeOld /> : <MobileHome />}
+                {homeMode === "old" ? (
+                  <MobileHomeOld />
+                ) : homeMode === "apple" ? (
+                  <MobileHomeApple />
+                ) : (
+                  <MobileHome />
+                )}
               </div>
               <div className="wrap hidden sm:block space-y-6 sm:space-y-8 animate-in fade-in duration-200">
               {/* Header Greeting */}
@@ -1721,8 +1751,40 @@ export default function Home() {
                 </button>
               </div>
 
+              {/* Phone Library filters — one scrollable line of pills, multi-select */}
+              <div className="-mx-4 overflow-x-auto px-4 scrollbar-hide sm:hidden">
+                <div className="flex w-max items-center gap-2 pb-1">
+                  {LIBRARY_CHIPS.map((chip) => {
+                    const active =
+                      chip.key === "all"
+                        ? libraryShowAll
+                        : !libraryShowAll && libraryFilters.includes(chip.key);
+                    return (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        onClick={() =>
+                          chip.key === "all"
+                            ? setLibraryFilters([])
+                            : toggleLibraryFilter(chip.key)
+                        }
+                        aria-pressed={active}
+                        className={`shrink-0 cursor-pointer rounded-full px-4 py-1.5 text-[13px] font-semibold transition-colors ${
+                          active
+                            ? "bg-white text-black"
+                            : "border border-white/10 bg-neutral-900 text-neutral-200"
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4">
                 {/* Liked Songs Card - Equal size to PlaylistCard */}
+                {showPlaylists && (
                 <div
                   onClick={() => setCurrentView("liked")}
                   className="group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105"
@@ -1737,8 +1799,10 @@ export default function Home() {
                     {mounted ? likedSongIds.size : 0} songs
                   </p>
                 </div>
+                )}
 
                 {/* Recently Played Card — mobile Library only */}
+                {libraryShowAll && (
                 <div
                   onClick={() => setCurrentView("recent")}
                   className="sm:hidden group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105"
@@ -1762,8 +1826,10 @@ export default function Home() {
                     {mounted ? recentlyPlayed.length : 0} songs
                   </p>
                 </div>
+                )}
 
                 {/* Downloads Card â€” mobile Library only */}
+                {libraryShowAll && (
                 <div
                   onClick={() => setCurrentView("downloads")}
                   className="sm:hidden group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105"
@@ -1774,9 +1840,10 @@ export default function Home() {
                   <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">Downloads</h3>
                   <p className="text-[11px] sm:text-xs text-neutral-400 truncate">{mounted ? downloads.length : 0} songs</p>
                 </div>
+                )}
 
                 {/* Temporary Download Test Playlist â€” mobile Library only */}
-                {mounted && downloadTestPlaylistVisible && (
+                {libraryShowAll && mounted && downloadTestPlaylistVisible && (
                   <div
                     onClick={() => router.push(`/playlist/${downloadTestPlaylist.id}`)}
                     className="sm:hidden group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-amber-400/30 hover:border-amber-300/60 shadow-sm hover:shadow-xl hover:scale-105"
@@ -1804,7 +1871,7 @@ export default function Home() {
                 )}
 
                 {/* Custom Playlists */}
-                {mounted && playlists.map((pl) => (
+                {showPlaylists && mounted && playlists.map((pl) => (
                   <PlaylistCard
                     key={pl.id}
                     playlist={pl}
@@ -1819,7 +1886,7 @@ export default function Home() {
                 ))}
 
                 {/* Saved YouTube Playlists (after user-created playlists) */}
-                {mounted && savedPlaylists.map((sp) => (
+                {showPlaylists && mounted && savedPlaylists.map((sp) => (
                   <PlaylistCard
                     key={`saved-${sp.id}`}
                     playlist={{
@@ -1832,10 +1899,27 @@ export default function Home() {
                     compact
                   />
                 ))}
+
+                {/* Albums saved from the album page's "+" */}
+                {showAlbums && mounted && savedAlbums.map((album) => (
+                  <PlaylistCard
+                    key={`album-${album.id}`}
+                    playlist={{
+                      id: album.id,
+                      name: album.title,
+                      coverUrl: album.thumbnail,
+                      trackCount: album.trackCount,
+                      description: album.author,
+                    }}
+                    onClick={() => router.push(`/album/${album.id}`)}
+                    badge="Album"
+                    compact
+                  />
+                ))}
               </div>
 
               {/* Followed Artists (local-only, shown only when the user follows someone) */}
-              {mounted && followedArtists.length > 0 && (
+              {showArtists && mounted && followedArtists.length > 0 && (
                 <div>
                   <div className="flex items-center justify-between mb-4">
                     <div className="flex items-center gap-2">
@@ -1877,6 +1961,12 @@ export default function Home() {
                     ))}
                   </div>
                 </div>
+              )}
+
+              {!hasLibraryMatches && (
+                <p className="rounded-2xl border border-dashed border-white/10 px-4 py-8 text-center text-sm text-neutral-400 sm:hidden">
+                  Nothing here yet — save an album or follow an artist to see it here.
+                </p>
               )}
             </div>
           )}
