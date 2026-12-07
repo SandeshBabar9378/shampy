@@ -37,7 +37,7 @@ function qualityForMode(
   // API routes run on the server, where only the `mode` query parameter is
   // available, so keep honouring it: data-saver is also the mode that trims
   // API payloads and asks for the 120px WebP thumbnails.
-  if (mode === "low") return role === "large" ? "mq" : "default";
+  if (mode === "low") return "mq";
   return resolveArtworkSize(quality, role);
 }
 
@@ -86,7 +86,7 @@ export function fitArtworkUrlToMode(url: string, mode: DataMode): string {
   // original data-saver rewrite here. On the client, the saved image quality is
   // the source of truth and `fitArtworkUrlToQuality` applies it.
   if (mode === "low" && url.includes("i.ytimg.com")) {
-    return url.replace(/\/(maxres|sd|hq|mq)?default\.jpg(?=[?#]|$)/, "/default.jpg");
+    return url.replace(/\/(maxres|sd|hq|mq)?default\.jpg(?=[?#]|$)/, "/mqdefault.jpg");
   }
   return fitArtworkUrlToQuality(url, "list");
 }

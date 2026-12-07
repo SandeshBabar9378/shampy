@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
-  Mic2, Play, Pause, ChevronRight, ChevronLeft, Music2,
+  Mic2, Play, Pause, ChevronRight, ChevronLeft, Music2, GripVertical,
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { LyricsPanel } from "@/components/LyricsPanel";
@@ -15,11 +15,15 @@ interface RightPanelProps {
 }
 
 export function RightPanel({ isOpen, onClose }: RightPanelProps) {
-  const { currentTrack, isPlaying, togglePlay, queue, playTrack } = usePlayer();
+  const { currentTrack, isPlaying, togglePlay, queue, playTrack, moveQueueItem } = usePlayer();
   const { mode } = useDataMode();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
   const [subTab, setSubTab] = useState<"upnext" | "lyrics">("upnext");
   const [isCollapsed, setIsCollapsed] = useState(true);
+  // Press-and-hold a row, then drag it up or down to reorder Up next.
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const draggedRef = useRef(false);
 
   if (!isOpen) return null;
 
@@ -208,11 +212,62 @@ export function RightPanel({ isOpen, onClose }: RightPanelProps) {
             ) : (
               queue.map((track, i) => {
                 const isCurrent = track.id === currentTrack?.id;
+                const isDragging = dragIndex === i;
+                const isDropTarget = dragOverIndex === i && dragIndex !== null && dragIndex !== i;
                 return (
                   <button
                     key={`${track.id}-${i}`}
-                    onClick={() => playTrack(track, queue, playOptions)}
-                    className={`w-full flex items-center gap-2.5 p-2 rounded-xl text-left transition-all cursor-pointer group ${
+                    draggable
+                    onDragStart={(event) => {
+                      draggedRef.current = false;
+                      setDragIndex(i);
+                      setDragOverIndex(i);
+                      event.dataTransfer.effectAllowed = "move";
+                      try {
+                        event.dataTransfer.setData("text/plain", String(i));
+                      } catch {
+                        /* synthetic drag without a DataTransfer */
+                      }
+                    }}
+                    onDragEnter={() => {
+                      if (dragIndex === null || dragIndex === i) return;
+                      draggedRef.current = true;
+                      setDragOverIndex(i);
+                    }}
+                    onDragOver={(event) => {
+                      if (dragIndex === null) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = "move";
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      if (dragIndex !== null && dragIndex !== i) {
+                        draggedRef.current = true;
+                        moveQueueItem(dragIndex, i);
+                      }
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                      window.setTimeout(() => {
+                        draggedRef.current = false;
+                      }, 0);
+                    }}
+                    onClick={() => {
+                      if (draggedRef.current) {
+                        draggedRef.current = false;
+                        return;
+                      }
+                      void playTrack(track, queue, playOptions);
+                    }}
+                    title={`${track.title} — drag to reorder`}
+                    className={`w-full flex items-center gap-2.5 p-2 rounded-xl text-left transition-all cursor-grab active:cursor-grabbing group ${
+                      isDragging ? "opacity-40" : ""
+                    } ${
+                      isDropTarget ? "ring-1 ring-emerald-400/70" : ""
+                    } ${
                       isCurrent
                         ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/20"
                         : "hover:bg-white/5 text-neutral-300 hover:text-white"
@@ -225,6 +280,7 @@ export function RightPanel({ isOpen, onClose }: RightPanelProps) {
                       referrerPolicy="no-referrer"
                       loading="lazy"
                       decoding="async"
+                      draggable={false}
                       onError={(e) => {
                         e.currentTarget.src = getTrackArtworkFallbackUrl(track, "hq", mode);
                       }}
@@ -245,6 +301,10 @@ export function RightPanel({ isOpen, onClose }: RightPanelProps) {
                         <span className="w-0.5 bg-emerald-400 h-4/5 animate-pulse delay-150" />
                       </div>
                     )}
+                    <GripVertical
+                      aria-hidden="true"
+                      className="w-4 h-4 shrink-0 text-neutral-500 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity"
+                    />
                   </button>
                 );
               })

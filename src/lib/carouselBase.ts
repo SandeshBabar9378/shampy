@@ -37,7 +37,8 @@ export const COVERFLOW_CAROUSEL = {
   opacity: [1, 0.76, 0.44] as const,
   /** Cards farther than this are hidden, so nothing is clipped at the edge. */
   maxVisibleDistance: 2,
-  stagePaddingY: 96,
+  /** Small breathing room around the cards; no wide empty bands. */
+  stagePaddingY: 28,
   durationMs: 400,
 } as const;
 

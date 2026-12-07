@@ -162,15 +162,16 @@ function currentQuality(): ImageQuality {
 
 /**
  * Target size per role and quality:
- *   lists  → 120px (data saver), 320px (balanced), 640px (high)
- *   covers → 320px (data saver), 640px (balanced), 1280px (high)
- * These are the real sizes YouTube serves; `requested` stays in the signature
- * so existing call sites keep working.
+ *   lists  → 320px (mqdefault) for every quality; it is the largest reliable
+ *            16:9 thumbnail, so square cards fill without letterbox bars.
+ *   covers → 320px (data saver), 1280px (balanced/high). maxres is also 16:9.
+ * The 4:3 sizes (`default`/`hq`/`sd`) bake black bars into 16:9 videos, which
+ * is why they are never used for artwork.
  */
 const QUALITY_SIZE: Record<ImageQuality, Record<ArtworkRole, ArtworkSize>> = {
-  "data-saver": { list: "default", large: "mq" },
-  balanced: { list: "mq", large: "sd" },
-  high: { list: "sd", large: "max" },
+  "data-saver": { list: "mq", large: "mq" },
+  balanced: { list: "mq", large: "max" },
+  high: { list: "mq", large: "max" },
 };
 
 const YOUTUBE_SIZE_SUFFIX: Record<ArtworkSize, string> = {

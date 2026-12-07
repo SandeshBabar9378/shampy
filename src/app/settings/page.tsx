@@ -122,10 +122,10 @@ const AUDIO_QUALITY_OPTIONS: {
   detail: string;
 }[] = [
   {
-    id: "high",
-    name: "High",
-    description: "Peak audio — 256–320 kbps",
-    detail: "Source quality with no extra compression",
+    id: "low",
+    name: "Low",
+    description: "About 32–40 kbps Opus",
+    detail: "Smallest files — roughly 1–1.5 MB per song",
   },
   {
     id: "medium",
@@ -134,10 +134,10 @@ const AUDIO_QUALITY_OPTIONS: {
     detail: "The sweet spot for everyday phone listening",
   },
   {
-    id: "low",
-    name: "Low",
-    description: "About 32–40 kbps Opus",
-    detail: "Smallest files — roughly 1–1.5 MB per song",
+    id: "high",
+    name: "High",
+    description: "Peak audio — 256–320 kbps",
+    detail: "Source quality with no extra compression",
   },
 ];
 

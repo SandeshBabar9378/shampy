@@ -207,6 +207,8 @@ interface PlayerContextType {
   setPlaybackRate: (rate: number) => void;
   setMobileExpanded: (v: boolean) => void;
   setAppQueue: (newQueue: Track[]) => void;
+  /** Moves one queue slot to another, keeping the playing song current. */
+  moveQueueItem: (from: number, to: number) => void;
   playNext: (track: Track) => void;
   playTrack: (track: Track, newQueue?: Track[], options?: PlayTrackOptions) => Promise<void>;
   /** Starts a playlist from a random track with its queue shuffled in place. */
@@ -2437,6 +2439,34 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setCurrentIndex(nextIndex);
   };
 
+  const moveQueueItem = (from: number, to: number) => {
+    const current = queueRef.current;
+    if (
+      from === to ||
+      from < 0 ||
+      to < 0 ||
+      from >= current.length ||
+      to >= current.length
+    ) {
+      return;
+    }
+
+    const nextQueue = [...current];
+    const [moved] = nextQueue.splice(from, 1);
+    nextQueue.splice(to, 0, moved);
+
+    // Keep the index on the same song so Next/Previous follow the new order.
+    let nextIndex = currentIndexRef.current;
+    if (from === nextIndex) nextIndex = to;
+    else if (from < nextIndex && to >= nextIndex) nextIndex -= 1;
+    else if (from > nextIndex && to <= nextIndex) nextIndex += 1;
+
+    queueRef.current = nextQueue;
+    currentIndexRef.current = nextIndex;
+    setQueue(nextQueue);
+    setCurrentIndex(nextIndex);
+  };
+
   const setAppQueue = (newQueue: Track[]) => {
     // Keep normal YouTube tracks plus anything playable from this device.
     const validTracks = newQueue.filter((t) => {
@@ -2524,7 +2554,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         followedArtists, theme, mobileExpanded, playbackRate, availableRates,
         sleepEndsAt, sleepRemainingSeconds, sleepAtEndOfSong, sleepTimerNotice,
         crossfade, setCrossfade,
-        setPlaybackRate, setMobileExpanded, setAppQueue, playNext,
+        setPlaybackRate, setMobileExpanded, setAppQueue, moveQueueItem, playNext,
         playTrack, playShuffledQueue, togglePlay, nextTrack, prevTrack,
         seek, setVolume, toggleMute, toggleShuffle, toggleRepeat,
         selectSleepTimer, cancelSleepTimer,
