@@ -29,6 +29,7 @@ import {
 } from "@/lib/artwork";
 import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
+import { fitArtworkUrlToQuality } from "@/lib/imageQuality";
 import { useHomeMode } from "@/hooks/useHomeMode";
 import { EqualizerLogo } from "@/components/ui/MotionIcons";
 import { MOBILE_HOME_TOKENS } from "@/lib/home-tokens";
@@ -417,7 +418,7 @@ function FeaturedCarousel({
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={card.cover}
+              src={fitArtworkUrlToQuality(card.cover, "list")}
               alt=""
               referrerPolicy="no-referrer"
               loading={isCentred ? "eager" : "lazy"}
@@ -763,7 +764,7 @@ export function MobileHome() {
                   <span className="block aspect-square w-full">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={mix.coverUrl}
+                      src={fitArtworkUrlToQuality(mix.coverUrl, "list")}
                       alt=""
                       referrerPolicy="no-referrer"
                       loading="lazy"

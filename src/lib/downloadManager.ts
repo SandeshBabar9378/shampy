@@ -15,7 +15,7 @@
  */
 
 import type { Track } from "./types";
-import { getActiveDataMode } from "@/lib/dataMode";
+import { getActiveAudioQuality } from "@/lib/audioQuality";
 import type { StreamQuality } from "./ytStream";
 import { audioStorage, isQuotaExceededError, type StoredAudioRecord } from "./audioStorage";
 import {
@@ -502,7 +502,7 @@ class DownloadManager {
     const groupTotal = group?.total ?? tracks.length;
     const startIndex = group?.index ?? 0;
     // Capture once per batch so a mode change mid-download cannot retag it.
-    const capturedQuality = getActiveDataMode();
+    const capturedQuality = getActiveAudioQuality();
 
     tracks.forEach((rawTrack, position) => {
       if (!rawTrack?.id) return;

@@ -45,6 +45,7 @@ import { TopSongsCoverflow } from "@/components/home/TopSongsCoverflow";
 import { DOWNLOAD_TEST_NOTE } from "@/lib/testDownloadProvider";
 import { readCachedHomeChart, writeCachedHomeChart } from "@/lib/homeChart";
 import { getDefaultArtworkFallbackUrl, getTrackArtworkFallbackUrl, getTrackArtworkUrl, getYouTubeArtworkUrl, normalizeArtworkUrl } from "@/lib/artwork";
+import { fitArtworkUrlToQuality } from "@/lib/imageQuality";
 
 const LIBRARY_CHIPS = [
   { key: "all", label: "All" },
@@ -1018,7 +1019,7 @@ export default function Home() {
                     >
                       <div className="relative w-12 h-12 sm:w-14 sm:h-14 shrink-0 overflow-hidden">
                         <img
-                          src={item.coverUrl || "/placeholder.svg"}
+                          src={fitArtworkUrlToQuality(item.coverUrl, "list") || "/placeholder.svg"}
                           alt={item.name}
                           crossOrigin="anonymous"
                           referrerPolicy="no-referrer"
@@ -1382,7 +1383,7 @@ export default function Home() {
                               title={artist.name}
                             >
                               <img
-                                src={artist.image}
+                                src={fitArtworkUrlToQuality(artist.image, "list")}
                                 alt={artist.name}
                                 crossOrigin="anonymous"
                                 referrerPolicy="no-referrer"
@@ -1423,7 +1424,7 @@ export default function Home() {
                             >
                               <div className="relative w-full aspect-square rounded-xl overflow-hidden mb-3 bg-neutral-800">
                                 <img
-                                  src={album.cover}
+                                  src={fitArtworkUrlToQuality(album.cover, "list")}
                                   alt={album.title}
                                   crossOrigin="anonymous"
                                   referrerPolicy="no-referrer"
@@ -1541,7 +1542,7 @@ export default function Home() {
                               {pl.name}
                             </span>
                             <img
-                              src={pl.coverUrl}
+                              src={fitArtworkUrlToQuality(pl.coverUrl, "list")}
                               alt={pl.name}
                               crossOrigin="anonymous"
                               referrerPolicy="no-referrer"

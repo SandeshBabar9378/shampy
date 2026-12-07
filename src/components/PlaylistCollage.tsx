@@ -26,7 +26,7 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
     if (fallbackCoverUrl) {
       return (
         <img
-          src={fallbackCoverUrl}
+          src={normalizeArtworkUrl(fallbackCoverUrl)}
           alt="Playlist cover"
           crossOrigin="anonymous"
           referrerPolicy="no-referrer"

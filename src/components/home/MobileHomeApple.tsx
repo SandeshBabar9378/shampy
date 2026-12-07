@@ -30,6 +30,7 @@ import {
 } from "@/lib/artwork";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
+import { fitArtworkUrlToQuality } from "@/lib/imageQuality";
 import { EqualizerLogo } from "@/components/ui/MotionIcons";
 import { RecentlyPlayed } from "@/components/home/RecentlyPlayed";
 import { MOBILE_HOME_TOKENS } from "@/lib/home-tokens";
@@ -196,7 +197,7 @@ export function MobileHomeApple() {
                     {mix.cover ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={mix.cover}
+                        src={fitArtworkUrlToQuality(mix.cover, "list")}
                         alt=""
                         referrerPolicy="no-referrer"
                         loading="lazy"

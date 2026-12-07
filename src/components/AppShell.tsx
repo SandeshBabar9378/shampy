@@ -12,6 +12,7 @@ import { AppShellContext, type AppShellContextValue } from "@/context/AppShellCo
 import { usePlayer } from "@/context/PlayerContext";
 import { markImageQualityHydrated } from "@/lib/imageQuality";
 import { markDataModeHydrated } from "@/lib/dataMode";
+import { markAudioQualityHydrated } from "@/lib/audioQuality";
 import type { Track } from "@/lib/types";
 import {
   DEFAULT_SHELL_VIEW,
@@ -56,9 +57,16 @@ export function AppShell({
   // after mount so the content column never gets squeezed.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
+  // The artwork size is baked into every <img src> during the server render,
+  // where no saved quality exists yet. Remounting the page tree once after the
+  // saved value is known is what turns those server URLs into the chosen size
+  // (data saver → 120px thumbnails) instead of only fixing them on navigation.
+  const [artworkReady, setArtworkReady] = useState(false);
   useEffect(() => {
     markImageQualityHydrated();
     markDataModeHydrated();
+    markAudioQualityHydrated();
+    setArtworkReady(true);
   }, []);
 
   useEffect(() => {
@@ -309,7 +317,9 @@ export function AppShell({
           )}
 
           <div className="relative z-10 flex-1 min-h-0 flex flex-col overflow-hidden">
-            {children}
+            <React.Fragment key={artworkReady ? "artwork-ready" : "artwork-initial"}>
+              {children}
+            </React.Fragment>
           </div>
 
           <Player embedded hideDesktop={phoneChromeOnly} hideMobile={phoneChromeOnly} />

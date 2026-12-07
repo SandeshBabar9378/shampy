@@ -32,6 +32,7 @@ import type { Track } from "@/lib/types";
 import { CURATED_TRACKS } from "@/lib/musicProvider";
 import { applyStableArtworkFallback, getStableTrackArtworkUrl, getTrackArtworkUrl } from "@/lib/artwork";
 import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
+import { fitArtworkUrlToQuality } from "@/lib/imageQuality";
 import { EqualizerLogo } from "@/components/ui/MotionIcons";
 import { NightSky } from "@/components/home/NightSky";
 import { RecentlyPlayed } from "@/components/home/RecentlyPlayed";
@@ -468,7 +469,7 @@ export function MobileHomeOld() {
                 {mix.coverUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={mix.coverUrl}
+                    src={fitArtworkUrlToQuality(mix.coverUrl, "list")}
                     alt=""
                     referrerPolicy="no-referrer"
                     loading="eager"

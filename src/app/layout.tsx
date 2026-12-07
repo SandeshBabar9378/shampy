@@ -5,12 +5,15 @@ import { PlayerProvider } from "@/context/PlayerContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { InstallPrompt } from "@/components/InstallPrompt";
+import { SettingsToast } from "@/components/SettingsToast";
 import {
   DEFAULT_THEME,
   THEME_IDS,
   THEME_STORAGE_KEY,
 } from "@/lib/theme";
 import { DATA_MODE_STORAGE_KEY } from "@/lib/dataMode";
+import { AUDIO_QUALITY_STORAGE_KEY } from "@/lib/audioQuality";
+import { IMAGE_QUALITY_STORAGE_KEY } from "@/lib/imageQuality";
 import { HOME_MODE_STORAGE_KEY } from "@/lib/homeMode";
 
 // Shubhu's two voices: Sora carries the interface, Fraunces carries the
@@ -119,6 +122,32 @@ const dataModeBootstrap = `
 })();
 `;
 
+// The audio-quality preference is read by the player and the downloader, so it
+// also needs to exist before React effects run.
+const audioQualityBootstrap = `
+(function () {
+  var stored = null;
+  try { stored = localStorage.getItem(${JSON.stringify(AUDIO_QUALITY_STORAGE_KEY)}); } catch (e) {}
+  document.documentElement.setAttribute(
+    'data-audio-quality',
+    stored === 'high' ? 'high' : stored === 'low' ? 'low' : 'medium'
+  );
+})();
+`;
+
+// Artwork size is baked into <img src>, so the saved choice must be on <html>
+// before React renders; the artwork helpers read this attribute directly.
+const imageQualityBootstrap = `
+(function () {
+  var stored = null;
+  try { stored = localStorage.getItem(${JSON.stringify(IMAGE_QUALITY_STORAGE_KEY)}); } catch (e) {}
+  document.documentElement.setAttribute(
+    'data-image-quality',
+    stored === 'data-saver' ? 'data-saver' : stored === 'high' ? 'high' : 'balanced'
+  );
+})();
+`;
+
 // Same pre-paint treatment for the Old / New / Apple phone-Home preference.
 const homeModeBootstrap = `
 (function () {
@@ -149,6 +178,8 @@ export default function RootLayout({
         <link rel="dns-prefetch" href="https://i.ytimg.com" />
         <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
         <script dangerouslySetInnerHTML={{ __html: dataModeBootstrap }} />
+        <script dangerouslySetInnerHTML={{ __html: audioQualityBootstrap }} />
+        <script dangerouslySetInnerHTML={{ __html: imageQualityBootstrap }} />
         <script dangerouslySetInnerHTML={{ __html: homeModeBootstrap }} />
       </head>
       <body className="h-full overflow-hidden bg-[var(--background)] text-[var(--foreground)] font-sans">
@@ -156,6 +187,7 @@ export default function RootLayout({
           <PlayerProvider>{children}</PlayerProvider>
           <ServiceWorkerRegister />
           <InstallPrompt />
+          <SettingsToast />
         </ThemeProvider>
       </body>
     </html>

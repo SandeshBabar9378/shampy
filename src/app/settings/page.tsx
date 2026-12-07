@@ -21,13 +21,18 @@ import {
   PlusSquare,
   Gauge,
   Layers,
+  Headphones,
+  Volume2,
   type LucideIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { usePlayer } from "@/context/PlayerContext";
 import { useTheme, type ThemeId } from "@/context/ThemeContext";
 import { useImageQuality, type ImageQuality } from "@/hooks/useImageQuality";
+import { useAudioQuality, type AudioQuality } from "@/hooks/useAudioQuality";
 import { useHomeMode } from "@/hooks/useHomeMode";
+import { useFeedbackSound } from "@/hooks/useFeedbackSound";
+import { playFeedbackTick, showSettingSaved } from "@/lib/settingsFeedback";
 import { AVATAR_OPTIONS } from "@/lib/avatars";
 import { AccountSection } from "@/components/AccountSection";
 import { InstallAppCard } from "@/components/InstallAppCard";
@@ -72,21 +77,67 @@ const IMAGE_QUALITY_OPTIONS: {
   id: ImageQuality;
   name: string;
   description: string;
+  badge: string;
+  impact: string;
 }[] = [
   {
     id: "data-saver",
     name: "Data saver",
-    description: "Smallest artwork, lighter requests",
+    description: "Chhoti artwork, kam data. Thumbnail aur player cover halki load hongi.",
+    badge: "Data saver on",
+    impact: "~low data",
   },
   {
     id: "balanced",
     name: "Balanced",
-    description: "Today's artwork — recommended",
+    description: "Aaj ki recommended setting. Cover saaf dikhega, data bhi kam lagega.",
+    badge: "Standard",
+    impact: "~medium",
   },
   {
     id: "high",
     name: "High quality",
-    description: "Largest artwork on player and headers",
+    description: "Bada, sharp artwork. Data zyada lagega, WiFi par best.",
+    badge: "Sharp artwork on",
+    impact: "~high",
+  },
+];
+
+const IMAGE_SAVED_MESSAGES: Record<ImageQuality, string> = {
+  "data-saver": "Data saver on, thumbnails halki load hongi",
+  balanced: "Balanced artwork on, data bhi kam lagega",
+  high: "High quality artwork on, sharp covers",
+};
+
+const AUDIO_SAVED_MESSAGES: Record<AudioQuality, string> = {
+  high: "Audio quality: High, best sound",
+  medium: "Audio quality: Medium, balanced data",
+  low: "Audio quality: Low, data bachega",
+};
+
+const AUDIO_QUALITY_OPTIONS: {
+  id: AudioQuality;
+  name: string;
+  description: string;
+  detail: string;
+}[] = [
+  {
+    id: "high",
+    name: "High",
+    description: "Peak audio — 256–320 kbps",
+    detail: "Source quality with no extra compression",
+  },
+  {
+    id: "medium",
+    name: "Medium",
+    description: "About 128 kbps",
+    detail: "The sweet spot for everyday phone listening",
+  },
+  {
+    id: "low",
+    name: "Low",
+    description: "About 32–40 kbps Opus",
+    detail: "Smallest files — roughly 1–1.5 MB per song",
   },
 ];
 
@@ -179,12 +230,61 @@ function MobileCard({ id, icon, title, subtitle, action, children }: MobileCardP
   );
 }
 
+/** "Feedback sound" switch, shared by the phone and desktop Appearance cards. */
+function FeedbackSoundRow({
+  enabled,
+  onToggle,
+}: {
+  enabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={enabled}
+      onClick={onToggle}
+      className="flex w-full items-center gap-3 rounded-2xl border border-neutral-800/80 bg-neutral-950/40 p-3 text-left transition-all active:scale-[0.99] cursor-pointer"
+    >
+      <span
+        className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${
+          enabled
+            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
+            : "border-neutral-800 bg-neutral-900/60 text-neutral-500"
+        }`}
+      >
+        <Volume2 className="h-4 w-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-semibold text-neutral-200">Feedback sound</span>
+        <span className="mt-0.5 block text-[11px] leading-snug text-neutral-500">
+          Chhota tick jab koi setting badle. Default off.
+        </span>
+      </span>
+      <span
+        aria-hidden="true"
+        className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border transition-colors ${
+          enabled ? "border-emerald-400 bg-emerald-500/80" : "border-neutral-700 bg-neutral-800"
+        }`}
+      >
+        <span
+          className={`absolute h-4 w-4 rounded-full bg-white shadow transition-transform ${
+            enabled ? "translate-x-[1.15rem]" : "translate-x-1"
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
 export default function SettingsPage() {
   const router = useRouter();
   const { user, updateUser } = usePlayer();
   const { theme, setTheme } = useTheme();
   const { quality, setQuality } = useImageQuality();
+  const { quality: audioQuality, setQuality: setAudioQuality } = useAudioQuality();
   const { mode: homeMode, setMode: setHomeMode } = useHomeMode();
+  const { enabled: feedbackSound, setEnabled: setFeedbackSound } = useFeedbackSound();
   const { installed, canPrompt, ios } = useInstallState();
   const [username, setUsername] = useState("");
   const [selectedAvatar, setSelectedAvatar] = useState(AVATAR_OPTIONS[0]);
@@ -241,6 +341,46 @@ export default function SettingsPage() {
     nav.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
   }, [activeSection]);
 
+  /**
+   * One place for save feedback: the global toast plus the optional tick. The
+   * tick only fires inside this click handler, so autoplay policies allow it.
+   */
+  const announce = (message: string) => {
+    playFeedbackTick();
+    showSettingSaved(message);
+  };
+
+  const handleThemeChange = (id: ThemeId) => {
+    setTheme(id);
+    const name = THEMES.find((option) => option.id === id)?.name ?? id;
+    announce(`Theme: ${name}`);
+  };
+
+  const handleImageQualityChange = (id: ImageQuality) => {
+    setQuality(id);
+    announce(IMAGE_SAVED_MESSAGES[id]);
+  };
+
+  const handleAudioQualityChange = (id: AudioQuality) => {
+    setAudioQuality(id);
+    announce(AUDIO_SAVED_MESSAGES[id]);
+  };
+
+  const handleHomeModeChange = (id: "old" | "new" | "apple") => {
+    setHomeMode(id);
+    const name = HOME_MODE_OPTIONS.find((option) => option.id === id)?.name ?? id;
+    announce(`Home layout: ${name}`);
+  };
+
+  const handleFeedbackSoundToggle = () => {
+    const next = !feedbackSound;
+    setFeedbackSound(next);
+    // Enabling plays the tick right away as the confirmation; disabling is
+    // silent because the preference is already off at that point.
+    if (next) playFeedbackTick();
+    showSettingSaved(next ? "Sound on" : "Sound off");
+  };
+
   const handleCancel = () => {
     setUsername(user?.username || "");
     setSelectedAvatar(user?.avatar || AVATAR_OPTIONS[0]);
@@ -252,6 +392,7 @@ export default function SettingsPage() {
     if (!username.trim()) return;
     await updateUser(username.trim(), selectedAvatar);
     setSaved(true);
+    announce("Profile saved");
     setTimeout(() => setSaved(false), 1500);
   };
 
@@ -442,7 +583,7 @@ export default function SettingsPage() {
                     <button
                       key={option.id}
                       type="button"
-                      onClick={() => setTheme(option.id)}
+                      onClick={() => handleThemeChange(option.id)}
                       aria-pressed={selected}
                       title={option.description}
                       className="group min-w-0 text-left cursor-pointer"
@@ -476,6 +617,9 @@ export default function SettingsPage() {
                 })}
               </div>
               <p className="mt-3 text-[11px] text-neutral-500">{currentTheme.description}</p>
+              <div className="mt-3">
+                <FeedbackSoundRow enabled={feedbackSound} onToggle={handleFeedbackSoundToggle} />
+              </div>
             </MobileCard>
 
             {/* Data usage / image quality */}
@@ -483,7 +627,7 @@ export default function SettingsPage() {
               id="data"
               icon={<Gauge className="h-5 w-5" />}
               title="Data usage"
-              subtitle="Choose artwork quality and how much data Shubhu uses"
+              subtitle="Choose audio and artwork quality for this device"
             >
               <div className="space-y-2">
                 {IMAGE_QUALITY_OPTIONS.map((option) => {
@@ -492,7 +636,7 @@ export default function SettingsPage() {
                     <button
                       key={option.id}
                       type="button"
-                      onClick={() => setQuality(option.id)}
+                      onClick={() => handleImageQualityChange(option.id)}
                       aria-pressed={selected}
                       className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
                         selected
@@ -520,12 +664,84 @@ export default function SettingsPage() {
                         <span className="mt-0.5 block text-[11px] leading-snug text-neutral-500">
                           {option.description}
                         </span>
+                        <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {selected ? (
+                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                              {option.badge}
+                            </span>
+                          ) : null}
+                          <span className="rounded-full border border-neutral-800 px-2 py-0.5 text-[10px] font-medium text-neutral-400">
+                            {option.impact}
+                          </span>
+                        </span>
                       </span>
                       <span
                         aria-hidden="true"
                         className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-colors ${
                           selected
-                            ? "border-emerald-400 bg-emerald-500 text-[var(--theme-accent-contrast)]"
+                            ? "shubhu-check-pop border-emerald-400 bg-emerald-500 text-[var(--theme-accent-contrast)]"
+                            : "border-neutral-700 text-transparent"
+                        }`}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="my-4 h-px bg-neutral-800/60" />
+
+              <div className="mb-2.5 flex items-center gap-2">
+                <Headphones className="h-3.5 w-3.5 text-emerald-400" />
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-neutral-500">
+                  Audio quality
+                </p>
+              </div>
+              <div className="space-y-2">
+                {AUDIO_QUALITY_OPTIONS.map((option) => {
+                  const selected = audioQuality === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => handleAudioQualityChange(option.id)}
+                      aria-pressed={selected}
+                      className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                        selected
+                          ? "border-emerald-400/70 bg-emerald-500/[0.08] ring-1 ring-emerald-500/30"
+                          : "border-neutral-800/80 bg-neutral-950/40 active:scale-[0.99]"
+                      }`}
+                    >
+                      <span
+                        className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${
+                          selected
+                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
+                            : "border-neutral-800 bg-neutral-900/60 text-neutral-500"
+                        }`}
+                      >
+                        <Headphones className="h-4 w-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className={`block truncate text-[13px] font-semibold ${
+                            selected ? "text-white" : "text-neutral-200"
+                          }`}
+                        >
+                          {option.name}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] font-medium leading-snug text-neutral-400">
+                          {option.description}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] leading-snug text-neutral-500">
+                          {option.detail}
+                        </span>
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-colors ${
+                          selected
+                            ? "shubhu-check-pop border-emerald-400 bg-emerald-500 text-[var(--theme-accent-contrast)]"
                             : "border-neutral-700 text-transparent"
                         }`}
                       >
@@ -553,7 +769,7 @@ export default function SettingsPage() {
                     <button
                       key={option.id}
                       type="button"
-                      onClick={() => setHomeMode(option.id)}
+                      onClick={() => handleHomeModeChange(option.id)}
                       aria-pressed={selected}
                       title={option.description}
                       className={`relative min-w-0 rounded-2xl border p-3 pr-7 text-left transition-all cursor-pointer ${
@@ -862,7 +1078,7 @@ export default function SettingsPage() {
                       <button
                         key={option.id}
                         type="button"
-                        onClick={() => setTheme(option.id)}
+                        onClick={() => handleThemeChange(option.id)}
                         aria-pressed={selected}
                         className={`group relative overflow-hidden rounded-2xl border p-2 text-left transition-all cursor-pointer ${
                           selected
@@ -886,7 +1102,7 @@ export default function SettingsPage() {
                             aria-hidden="true"
                             className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-colors ${
                               selected
-                                ? "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                                ? "shubhu-check-pop border-emerald-400 bg-emerald-500/20 text-emerald-300"
                                 : "border-neutral-700 text-transparent"
                             }`}
                           >
@@ -897,6 +1113,9 @@ export default function SettingsPage() {
                     );
                   })}
                 </div>
+                <div className="mt-4">
+                  <FeedbackSoundRow enabled={feedbackSound} onToggle={handleFeedbackSoundToggle} />
+                </div>
               </SectionCard>
 
               {/* Data usage / image quality */}
@@ -904,7 +1123,7 @@ export default function SettingsPage() {
                 id="data"
                 icon={<Gauge className="h-5 w-5" />}
                 title="Data usage"
-                description="Choose artwork quality and how much data Shubhu uses"
+                description="Choose audio and artwork quality for this device"
               >
                 <div className="grid gap-3 sm:grid-cols-3">
                   {IMAGE_QUALITY_OPTIONS.map((option) => {
@@ -913,7 +1132,7 @@ export default function SettingsPage() {
                       <button
                         key={option.id}
                         type="button"
-                        onClick={() => setQuality(option.id)}
+                        onClick={() => handleImageQualityChange(option.id)}
                         aria-pressed={selected}
                         className={`group relative flex items-start gap-3 overflow-hidden rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
                           selected
@@ -936,12 +1155,79 @@ export default function SettingsPage() {
                           <span className="mt-0.5 block text-[11px] leading-relaxed text-neutral-400">
                             {option.description}
                           </span>
+                          <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {selected ? (
+                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                {option.badge}
+                              </span>
+                            ) : null}
+                            <span className="rounded-full border border-neutral-800 px-2 py-0.5 text-[10px] font-medium text-neutral-400">
+                              {option.impact}
+                            </span>
+                          </span>
                         </span>
                         <span
                           aria-hidden="true"
                           className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-colors ${
                             selected
-                              ? "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                              ? "shubhu-check-pop border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                              : "border-neutral-700 text-transparent"
+                          }`}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="my-5 h-px bg-neutral-800/60" />
+
+                <div className="mb-3 flex items-center gap-2">
+                  <Headphones className="h-4 w-4 text-emerald-400" />
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-500">
+                    Audio quality
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {AUDIO_QUALITY_OPTIONS.map((option) => {
+                    const selected = audioQuality === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => handleAudioQualityChange(option.id)}
+                        aria-pressed={selected}
+                        className={`group relative flex items-start gap-3 overflow-hidden rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+                          selected
+                            ? "border-emerald-500/60 bg-emerald-500/[0.07] shadow-lg shadow-emerald-500/10"
+                            : "border-neutral-800 bg-neutral-950/40 hover:border-neutral-700 hover:bg-neutral-900/60"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${
+                            selected
+                              ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
+                              : "border-neutral-800 bg-neutral-900/60 text-neutral-500"
+                          }`}
+                        >
+                          <Headphones className="h-4 w-4" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold text-white">{option.name}</span>
+                          <span className="mt-0.5 block text-[11px] font-medium leading-relaxed text-neutral-300">
+                            {option.description}
+                          </span>
+                          <span className="mt-0.5 block text-[11px] leading-relaxed text-neutral-500">
+                            {option.detail}
+                          </span>
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-colors ${
+                            selected
+                              ? "shubhu-check-pop border-emerald-400 bg-emerald-500/20 text-emerald-300"
                               : "border-neutral-700 text-transparent"
                           }`}
                         >

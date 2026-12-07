@@ -8,7 +8,18 @@ import { getDefaultArtworkFallbackUrl } from "@/lib/artwork";
 import { MOBILE_DOWNLOADS_ENABLED } from "@/lib/features";
 import { setPlaybackClock } from "@/context/playbackClock";
 import { getActiveDataMode } from "@/lib/dataMode";
+import {
+  getActiveAudioQuality,
+  markAudioQualityHydrated,
+  resolveYouTubeQuality,
+  subscribeAudioQuality,
+} from "@/lib/audioQuality";
 import { isValidVideoId } from "@/lib/videoId";
+import {
+  loadQueueState,
+  saveQueueState,
+  saveQueueStateThrottled,
+} from "@/lib/queuePersistence";
 import {
   getOfflineAudio,
   removeOfflineAudio,
@@ -38,6 +49,8 @@ import {
 
 interface YTPlayerInstance {
   loadVideoById: (params: { videoId: string; startSeconds?: number } | string) => void;
+  /** Loads a video paused, so a restored queue sits ready without playing. */
+  cueVideoById?: (params: { videoId: string; startSeconds?: number } | string) => void;
   playVideo: () => void;
   pauseVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
@@ -48,6 +61,9 @@ interface YTPlayerInstance {
   getAvailablePlaybackRates: () => number[];
   getCurrentTime: () => number;
   getDuration: () => number;
+  /** YouTube iframe only: requests a playback level for the audio preference. */
+  setPlaybackQuality?: (quality: string) => void;
+  getAvailableQualityLevels?: () => string[];
 }
 
 export interface SleepTimerOption {
@@ -465,6 +481,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Handlers below record what happened; nothing here renders, and playback /
   // queue state stays exactly as it is above. Sends are best-effort.
   const playCtxRef = useRef<PlayContext | null>(null);
+  /** Set below; lets the pagehide listener save without a render-time cycle. */
+  const persistQueueForUnloadRef = useRef<(immediate?: boolean) => void>(() => {});
   const closePlayRef = useRef<(kind: "complete" | "skip", negative?: boolean) => void>(() => {});
   const sessionIdRef = useRef<string>("");
   const sessionPlayedRef = useRef<Set<string>>(new Set());
@@ -480,6 +498,28 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const audioObjectUrlRef = useRef<string | null>(null);
   const handleSongEndRef = useRef<() => void>(() => {});
   const timeUpdateInterval = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  /**
+   * Asks the YouTube iframe for the level that matches the saved audio
+   * preference. Downloading/offline playback already used the chosen bitrate,
+   * so only the streaming engine needs this.
+   */
+  const applyAudioQuality = () => {
+    const player = ytRealRef.current;
+    if (!player?.setPlaybackQuality) return;
+    try {
+      const available = player.getAvailableQualityLevels?.() ?? [];
+      player.setPlaybackQuality(resolveYouTubeQuality(getActiveAudioQuality(), available));
+    } catch {
+      // Some embeds refuse quality changes; playback continues unaffected.
+    }
+  };
+
+  // Apply a changed preference to the live player without restarting the song.
+  useEffect(() => {
+    markAudioQualityHydrated();
+    return subscribeAudioQuality(() => applyAudioQuality());
+  }, []);
 
   // Sleep timer deadline lives in a ref so the interval can read it without restarting.
   const sleepEndsAtRef = useRef<number | null>(null);
@@ -510,6 +550,30 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (cachedUser) setUser(cachedUser);
 
       try {
+        // Queue first: it carries the same song *and* the list around it, so
+        // next/previous keep working after a reload.
+        const savedQueue = loadQueueState();
+        if (savedQueue) {
+          const index = savedQueue.currentIndex;
+          const track = savedQueue.queue[index];
+          queueRef.current = savedQueue.queue;
+          currentIndexRef.current = index;
+          setQueue(savedQueue.queue);
+          setCurrentIndex(index);
+          setCurrentTrack(track);
+          setDuration(track.duration || 0);
+          setCurrentTime(savedQueue.currentTime);
+          playheadRef.current = savedQueue.currentTime;
+          setSavedPosition(savedQueue.currentTime);
+          setPlaybackClock({
+            currentTime: savedQueue.currentTime,
+            duration: track.duration || 0,
+          });
+          setIsPlaying(false);
+          cueRestoredTrack(track, savedQueue.currentTime);
+          return;
+        }
+
         const last = lsGetJSON<{ song: Track; position: number; timestamp: number } | null>(
           "lastPlayedSong",
           null
@@ -814,6 +878,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     // dropping the signal, then flush in one keepalive request.
     const onPageHide = () => {
       if (playCtxRef.current) closePlayRef.current("skip");
+      // Closing the app: keep the exact queue and playhead for next time.
+      persistQueueForUnloadRef.current(true);
       flush();
     };
     window.addEventListener("pagehide", onPageHide);
@@ -1001,6 +1067,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const queueRef = useRef(queue);
   const currentIndexRef = useRef(currentIndex);
   const currentTrackRef = useRef(currentTrack);
+  /** Last playhead seen by the ticker (or restored); the save fallback. */
+  const playheadRef = useRef(0);
+  /** Song id successfully cued (loaded paused) by the restore path. */
+  const cuedTrackIdRef = useRef<string | null>(null);
   /** True only when the active queue itself was randomized by Shuffle Play. */
   const shuffleQueueRef = useRef(false);
 
@@ -1025,6 +1095,66 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       currentTrackRef.current = currentTrack;
     });
   }, [currentTrack]);
+
+  /**
+   * Saves the queue, the current index and the playhead. `immediate` writes
+   * right away (queue change, pause, page hide); otherwise the shared 5 s
+   * throttle coalesces the while-playing ticks.
+   */
+  const persistQueueState = (immediate = true) => {
+    const tracks = queueRef.current;
+    if (tracks.length === 0) return;
+    let time = playheadRef.current;
+    try {
+      const live = ytPlayerRef.current?.getCurrentTime?.();
+      if (typeof live === "number" && Number.isFinite(live) && live > 0) time = live;
+    } catch {
+      /* engine not ready yet */
+    }
+    const snapshot = { queue: tracks, currentIndex: currentIndexRef.current, currentTime: time };
+    if (immediate) saveQueueState(snapshot);
+    else saveQueueStateThrottled(snapshot);
+  };
+
+  const persistQueueRef = useRef(persistQueueState);
+  useEffect(() => {
+    persistQueueRef.current = persistQueueState;
+    persistQueueForUnloadRef.current = persistQueueState;
+  });
+
+  // Any queue or index change is persisted at once (add/remove, playlist
+  // switch, manual song pick), so the list is never a tick behind.
+  useEffect(() => {
+    persistQueueRef.current(true);
+  }, [queue, currentIndex]);
+
+  /**
+   * Puts a restored song on the streaming engine paused at `position`. The
+   * iframe is not ready immediately after a reload, so this retries briefly.
+   * Nothing is played: the user presses play to resume.
+   */
+  const cueRestoredTrack = (track: Track, position: number, attempt = 0) => {
+    const videoId = isValidVideoId(track.youtubeId)
+      ? track.youtubeId
+      : isValidVideoId(track.id)
+        ? track.id
+        : null;
+    if (!videoId) return;
+
+    const player = ytRealRef.current;
+    if (player?.cueVideoById) {
+      try {
+        ytPlayerRef.current = player;
+        player.cueVideoById({ videoId, startSeconds: position });
+        cuedTrackIdRef.current = track.id;
+      } catch {
+        /* player not ready; the play button still re-resolves the stream */
+      }
+      return;
+    }
+    if (attempt >= 40) return; // ~20 s, then playback re-resolves on play
+    setTimeout(() => cueRestoredTrack(track, position, attempt + 1), 500);
+  };
 
   // Helper to find similar tracks from /api/next and local scoring
   const fetchSimilarTracks = async (track: Track): Promise<Track[]> => {
@@ -1246,6 +1376,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                   if (Array.isArray(rates) && rates.length > 0) {
                     setAvailableRates(rates);
                   }
+                  applyAudioQuality();
                 }
               } catch {}
             },
@@ -1357,6 +1488,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               ctx.lastPosition = time;
               if (dur > 0) ctx.duration = dur;
             }
+
+            playheadRef.current = time;
+
+            // Queue + position: throttled to one write per ~5 s while playing.
+            persistQueueRef.current(false);
 
             // Persist position every 5s while playing
             if (currentTrackRef.current && typeof window !== "undefined") {
@@ -1531,6 +1667,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     setCurrentTrack(playbackTrack);
     setCurrentTime(0);
+    playheadRef.current = 0;
+    cuedTrackIdRef.current = null;
     setDuration(playbackTrack.duration || 0);
     setPlaybackClock({
       currentTime: 0,
@@ -1546,6 +1684,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // A plain queue replacement disables the "queue is shuffled" mode;
       // Shuffle Play opts back in explicitly via shuffleOrder.
       if (!options?.shuffleOrder) shuffleQueueRef.current = false;
+    } else if (queueRef.current[currentIndexRef.current]?.id !== playbackTrack.id) {
+      // Same queue, different song (e.g. picked from a list): move the index so
+      // next/previous follow the list, not the song that used to play.
+      const existingIdx = queueRef.current.findIndex((t) => t.id === playbackTrack.id);
+      if (existingIdx !== -1) {
+        currentIndexRef.current = existingIdx;
+        setCurrentIndex(existingIdx);
+      }
     }
 
     // Test fixtures stay isolated from recommendations and repair queues.
@@ -1604,6 +1750,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (player?.loadVideoById) {
           player.loadVideoById({ videoId: candidateId as string, startSeconds: 0 });
           player.playVideo();
+          // A new load can reset the level, so re-request the saved preference.
+          applyAudioQuality();
           setIsPlaying(true);
         } else {
           setPlaybackError("The player is still loading. Try again in a moment.");
@@ -1665,16 +1813,35 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (isPlaying) {
         player.pauseVideo();
         setIsPlaying(false);
+        // Pausing is a save point, including the exact playhead.
+        persistQueueRef.current(true);
       } else {
         if (savedPosition > 0) {
-          playTrack(currentTrack).then(() => {
-            setTimeout(() => {
-              if (player?.seekTo) {
-                player.seekTo(savedPosition, true);
-                setSavedPosition(0);
-              }
-            }, 500);
-          });
+          const offlineCopy =
+            offlineIdsRef.current.has(currentTrack.id) || downloadManager.hasCompleted(currentTrack.id);
+          if (
+            !offlineCopy &&
+            cuedTrackIdRef.current === currentTrack.id &&
+            ytRealRef.current?.seekTo
+          ) {
+            // Restored song is already cued: resume at the saved playhead.
+            ytRealRef.current.seekTo(savedPosition, true);
+            ytRealRef.current.playVideo();
+            setCurrentTime(savedPosition);
+            setPlaybackClock({ currentTime: savedPosition });
+            setSavedPosition(0);
+            playheadRef.current = savedPosition;
+            setIsPlaying(true);
+          } else {
+            playTrack(currentTrack).then(() => {
+              setTimeout(() => {
+                if (player?.seekTo) {
+                  player.seekTo(savedPosition, true);
+                  setSavedPosition(0);
+                }
+              }, 500);
+            });
+          }
         } else {
           player.playVideo();
           setIsPlaying(true);
@@ -1746,7 +1913,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const currentQueue = queueRef.current;
     if (currentQueue.length === 0) return;
     const previousIndex = currentIndexRef.current;
-    const prevIdx = previousIndex - 1 < 0 ? currentQueue.length - 1 : previousIndex - 1;
+    if (previousIndex <= 0) {
+      // Already on the first song: restart it from the top, keep the queue.
+      const first = currentQueue[0];
+      if (!first) return;
+      currentIndexRef.current = 0;
+      setCurrentIndex(0);
+      if (currentTrackRef.current?.id !== first.id) {
+        playTrack(first);
+      } else {
+        ytPlayerRef.current?.seekTo?.(0, true);
+        setCurrentTime(0);
+        playheadRef.current = 0;
+        ytPlayerRef.current?.playVideo?.();
+        setIsPlaying(true);
+      }
+      persistQueueRef.current(true);
+      return;
+    }
+    const prevIdx = previousIndex - 1;
     currentIndexRef.current = prevIdx;
     setCurrentIndex(prevIdx);
     playTrack(currentQueue[prevIdx]);

@@ -1,10 +1,15 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Search, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { usePlayer } from "@/context/PlayerContext";
 import { useAppShell } from "@/context/AppShellContext";
+import { useSearchSuggestions } from "@/hooks/useSearchSuggestions";
+import {
+  SearchSuggestions,
+  getSearchSuggestionsListboxId,
+} from "./SearchSuggestions";
 import { ShubhuBrand, ShubhuLogo } from "./ShubhuLogo";
 
 interface NavbarProps {
@@ -23,6 +28,62 @@ export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch
   const { sidebarCollapsed, currentView } = useAppShell();
   const router = useRouter();
   const mobileSearchRef = useRef<HTMLInputElement | null>(null);
+  const desktopSearchRef = useRef<HTMLInputElement | null>(null);
+
+  const { items: suggestions, loading: suggestionsLoading } = useSearchSuggestions(searchQuery);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+
+  // Pick the variant from the viewport rather than rendering two panels. This
+  // only runs after mount, so the server markup stays deterministic.
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 639px)");
+    const sync = () => setIsMobileViewport(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  const closeSuggestions = () => {
+    setSuggestionsOpen(false);
+    setActiveIndex(-1);
+  };
+
+  const handleQueryChange = (value: string) => {
+    onSearchChange(value);
+    if (value.trim().length >= 2) {
+      setSuggestionsOpen(true);
+      setActiveIndex(-1);
+    } else {
+      closeSuggestions();
+    }
+  };
+
+  const handleFocus = () => {
+    if (searchQuery.trim().length >= 2) {
+      setSuggestionsOpen(true);
+      setActiveIndex(-1);
+    }
+  };
+
+  const handleSuggestionSelect = (item: { title: string }) => {
+    // Google-style: a suggestion is a query, not a shortcut. It replaces the
+    // typed text and runs a normal search, so the user sees results and
+    // decides what to play instead of being sent straight to playback.
+    closeSuggestions();
+    onSearchSubmit(item.title);
+  };
+
+  const handleSubmitFromSuggestions = () => {
+    closeSuggestions();
+    if (searchQuery.trim()) onSearchSubmit(searchQuery);
+  };
+
+  const canSuggest = searchQuery.trim().length >= 2;
+  const suggestionsVisible =
+    canSuggest && suggestionsOpen && (suggestions.length > 0 || suggestionsLoading);
+  const listboxId = getSearchSuggestionsListboxId();
 
   // Focus the phone field without letting the browser scroll the shell under
   // the sticky header, so opening the keyboard does not shift the layout.
@@ -37,6 +98,9 @@ export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch
 
   const handleSearchSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
+    // Submit always dismisses suggestions, whether it came from Enter, the
+    // mobile submit button, or the form's implicit submission.
+    closeSuggestions();
     onSearchSubmit(searchQuery);
   };
 
@@ -66,17 +130,26 @@ export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch
           <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             id="global-search"
+            ref={desktopSearchRef}
             type="search"
             value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
+            onChange={(e) => handleQueryChange(e.target.value)}
+            onFocus={handleFocus}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !suggestionsVisible) {
                 e.preventDefault();
                 onSearchSubmit(e.currentTarget.value);
               }
             }}
             placeholder="Search songs, artists, albums…"
             aria-label="Search songs, artists, albums"
+            role="combobox"
+            aria-expanded={suggestionsVisible}
+            aria-controls={listboxId}
+            aria-autocomplete="list"
+            aria-activedescendant={
+              activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined
+            }
             className="w-full rounded-full border border-white/[0.07] bg-white/[0.035] py-2.5 pl-10 pr-4 text-sm text-white placeholder-neutral-400 shadow-inner transition-all hover:border-white/[0.12] focus:border-emerald-500/50 focus:bg-white/[0.06]"
             autoComplete="off"
             enterKeyHint="search"
@@ -93,14 +166,23 @@ export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch
               ref={mobileSearchRef}
               type="search"
               value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
+              onChange={(e) => handleQueryChange(e.target.value)}
+              onFocus={handleFocus}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && !suggestionsVisible) {
                   e.preventDefault();
                   onSearchSubmit(e.currentTarget.value);
                 }
               }}
               placeholder="Search songs, artists, albums…"
+              aria-label="Search songs, artists, albums"
+              role="combobox"
+              aria-expanded={suggestionsVisible}
+              aria-controls={listboxId}
+              aria-autocomplete="list"
+              aria-activedescendant={
+                activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined
+              }
               className="shubhu-mobile-search-input w-full py-2 pl-3.5 pr-3 text-sm rounded-full"
               autoComplete="off"
               enterKeyHint="search"
@@ -108,6 +190,23 @@ export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch
             />
           </div>
         </form>
+      )}
+
+      {/* Shared suggestion panel. Rendered in a portal, only for the search
+          input that is actually visible at this viewport. */}
+      {(isMobileViewport ? showSearch : true) && (
+        <SearchSuggestions
+          items={suggestions}
+          loading={suggestionsLoading}
+          onSelect={handleSuggestionSelect}
+          onSubmit={handleSubmitFromSuggestions}
+          variant={isMobileViewport ? "mobile" : "desktop"}
+          activeIndex={activeIndex}
+          onActiveIndexChange={setActiveIndex}
+          open={suggestionsOpen}
+          onClose={closeSuggestions}
+          anchorRef={isMobileViewport ? mobileSearchRef : desktopSearchRef}
+        />
       )}
 
       {/* Right controls */}

@@ -4,12 +4,12 @@
 
 export const YT_ANDROID_UA = "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip";
 
-export type StreamQuality = "low" | "high";
-export const DEFAULT_STREAM_QUALITY: StreamQuality = "high";
+export type StreamQuality = "low" | "medium" | "high";
+export const DEFAULT_STREAM_QUALITY: StreamQuality = "medium";
 
-/** Missing or unknown values always mean high, matching the saved default. */
+/** Missing or unknown values always mean medium, matching the saved default. */
 export function parseStreamQuality(value: string | null | undefined): StreamQuality {
-  return value === "low" ? "low" : DEFAULT_STREAM_QUALITY;
+  return value === "low" || value === "medium" ? value : DEFAULT_STREAM_QUALITY;
 }
 
 export type StreamResult =
@@ -41,22 +41,41 @@ function formatBps(format: YtFormat): number {
   return 0;
 }
 
-// 48–80 kbps covers the small AAC/Opus audio-only formats (for example itag
-// 139/48 at ~48 kbps and itag 249/250 at ~50–70 kbps) without picking a
-// broken/near-silent stream. If YouTube offers nothing in this band we still
-// take the lowest playable audio-only format.
-const LOW_TARGET_MIN_BPS = 40_000;
-const LOW_TARGET_MAX_BPS = 80_000;
+// 32–48 kbps is the Opus/AAC floor (itag 249 ~50 kbps and itag 139/140 cuts
+// land near 48–128 kbps, so this band keeps Low genuinely small). If YouTube
+// offers nothing in this band we still take the lowest playable audio format.
+const LOW_TARGET_MIN_BPS = 32_000;
+const LOW_TARGET_MAX_BPS = 48_000;
 
-function selectLowBitrateAudio(formats: YtFormat[]): YtFormat | undefined {
+// Medium aims for the everyday ~128 kbps sweet spot (itags 140/251 are 128 and
+// ~130 kbps); the band is wide enough to still match when a source reports a
+// slightly different bitrate.
+const MEDIUM_TARGET_MIN_BPS = 96_000;
+const MEDIUM_TARGET_MAX_BPS = 160_000;
+
+/**
+ * Picks the audio format closest to a target bitrate band. When nothing lands
+ * inside the band we take the closest bitrate below it, then the closest above,
+ * so a quality request never silently falls back to the largest stream.
+ */
+function selectBitrateBand(formats: YtFormat[], min: number, max: number): YtFormat | undefined {
   const playable = formats.filter((format) => format.url && formatBps(format) > 0);
   if (playable.length === 0) return undefined;
 
-  const target = playable.filter((format) => {
+  const inBand = playable.filter((format) => {
     const bps = formatBps(format);
-    return bps >= LOW_TARGET_MIN_BPS && bps <= LOW_TARGET_MAX_BPS;
+    return bps >= min && bps <= max;
   });
-  const candidates = target.length > 0 ? target : playable;
+  const candidates =
+    inBand.length > 0
+      ? inBand
+      : [...playable].sort((a, b) => {
+          const aBps = formatBps(a);
+          const bBps = formatBps(b);
+          const aDistance = aBps < min ? min - aBps : aBps > max ? aBps - max : 0;
+          const bDistance = bBps < min ? min - bBps : bBps > max ? bBps - max : 0;
+          return aDistance - bDistance;
+        }).slice(0, 1);
 
   // AAC in MP4 is the safest bet across browsers; Opus/WebM is the fallback.
   return [...candidates].sort((a, b) => {
@@ -107,15 +126,18 @@ export async function resolveAudioStream(
     .filter((f) => typeof f?.mimeType === "string" && f.mimeType.startsWith("audio/") && f.url)
     .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
 
-  if (quality === "low") {
-    const low = selectLowBitrateAudio(audioFormats);
-    if (low?.url) {
+  if (quality === "low" || quality === "medium") {
+    const band =
+      quality === "low"
+        ? selectBitrateBand(audioFormats, LOW_TARGET_MIN_BPS, LOW_TARGET_MAX_BPS)
+        : selectBitrateBand(audioFormats, MEDIUM_TARGET_MIN_BPS, MEDIUM_TARGET_MAX_BPS);
+    if (band?.url) {
       return {
         status: "ok",
-        streamUrl: low.url,
-        mimeType: low.mimeType,
-        bitrate: low.bitrate,
-        itag: low.itag,
+        streamUrl: band.url,
+        mimeType: band.mimeType,
+        bitrate: band.bitrate,
+        itag: band.itag,
         quality,
       };
     }

@@ -1,4 +1,6 @@
-import { getActiveDataMode, markDataModeHydrated, setActiveDataMode } from "./dataMode";
+// Use the same alias as every other consumer so the bundler shares one module
+// instance (a relative specifier can resolve to a second copy of the store).
+import { getActiveDataMode, markDataModeHydrated, setActiveDataMode } from "@/lib/dataMode";
 
 /**
  * Shared image-quality preference.
@@ -16,7 +18,16 @@ import { getActiveDataMode, markDataModeHydrated, setActiveDataMode } from "./da
 
 export type ImageQuality = "data-saver" | "balanced" | "high";
 export type ArtworkRole = "list" | "large";
-export type ArtworkSize = "mq" | "hq" | "sd" | "max";
+/** The thumbnail sizes i.ytimg.com actually serves, smallest first. */
+export type ArtworkSize = "default" | "mq" | "hq" | "sd" | "max";
+/** Rendered width of each size, used by the resize helper and the Settings copy. */
+export const ARTWORK_SIZE_WIDTH: Record<ArtworkSize, number> = {
+  default: 120,
+  mq: 320,
+  hq: 480,
+  sd: 640,
+  max: 1280,
+};
 
 export const IMAGE_QUALITY_STORAGE_KEY = "shubhu_image_quality";
 export const IMAGE_QUALITY_EVENT = "shubhu:image-quality";
@@ -86,6 +97,17 @@ function bindWindowEvents() {
 
 /** Current quality for non-React callers, available before the first render. */
 export function getActiveImageQuality(): ImageQuality {
+  // The <html> attribute is written by every applyQuality() call, so it is the
+  // one value every bundle instance agrees on. Prefer it over per-instance
+  // state, which can lag behind after a hot reload or a late mount.
+  if (typeof window !== "undefined") {
+    const attr = document.documentElement.getAttribute("data-image-quality");
+    if (attr === "data-saver" || attr === "balanced" || attr === "high") {
+      activeQuality = attr;
+      hydrated = true;
+      return attr;
+    }
+  }
   if (!hydrated) return DEFAULT_IMAGE_QUALITY;
   if (activeQuality === null) activeQuality = readStoredQuality();
   return activeQuality;
@@ -126,40 +148,134 @@ export function setActiveImageQuality(next: ImageQuality): void {
 }
 
 /**
- * Chooses the YouTube thumbnail size for a role. Balanced returns the caller's
- * requested size unchanged, which is what keeps existing URLs identical.
+ * The <html> attribute is the one value every bundle instance and every
+ * pre-hydration render agrees on (the layout writes it before React starts),
+ * so URL helpers read it first instead of per-module state.
  */
-export function resolveArtworkSize(
-  requested: ArtworkSize,
-  role: ArtworkRole = "list",
-): ArtworkSize {
-  const quality = getActiveImageQuality();
-  if (quality === "data-saver") return "mq";
-  if (quality === "high" && role === "large") return "max";
-  return requested;
+function currentQuality(): ImageQuality {
+  if (typeof document !== "undefined") {
+    const attr = document.documentElement.getAttribute("data-image-quality");
+    if (attr === "data-saver" || attr === "balanced" || attr === "high") return attr;
+  }
+  return getActiveImageQuality();
 }
 
 /**
- * Rewrites an existing i.ytimg.com URL to the active size. Other hosts
- * (googleusercontent, Unsplash, local files) are left untouched.
+ * Target size per role and quality:
+ *   lists  → 120px (data saver), 320px (balanced), 640px (high)
+ *   covers → 320px (data saver), 640px (balanced), 1280px (high)
+ * These are the real sizes YouTube serves; `requested` stays in the signature
+ * so existing call sites keep working.
+ */
+const QUALITY_SIZE: Record<ImageQuality, Record<ArtworkRole, ArtworkSize>> = {
+  "data-saver": { list: "default", large: "mq" },
+  balanced: { list: "mq", large: "sd" },
+  high: { list: "sd", large: "max" },
+};
+
+const YOUTUBE_SIZE_SUFFIX: Record<ArtworkSize, string> = {
+  default: "default",
+  mq: "mqdefault",
+  hq: "hqdefault",
+  sd: "sddefault",
+  max: "maxresdefault",
+};
+
+export function resolveArtworkSize(
+  _requested: ArtworkSize,
+  role: ArtworkRole = "list",
+): ArtworkSize {
+  return QUALITY_SIZE[currentQuality()][role];
+}
+
+/**
+ * YouTube's `/vi_webp/` thumbnails do NOT send `Access-Control-Allow-Origin`,
+ * and the app samples artwork colours from a canvas. A WebP request would fail
+ * CORS for every `<img crossOrigin="anonymous">`, so artwork stays JPEG — the
+ * data saving comes from the 120px size instead of the format.
+ */
+export function shouldUseWebpArtwork(): boolean {
+  return false;
+}
+
+/** Builds the i.ytimg.com URL for one thumbnail size (optionally WebP). */
+export function buildYouTubeArtworkUrl(
+  videoId: string,
+  size: ArtworkSize,
+  webp: boolean = false,
+): string {
+  const suffix = YOUTUBE_SIZE_SUFFIX[size];
+  return webp
+    ? `https://i.ytimg.com/vi_webp/${videoId}/${suffix}.webp`
+    : `https://i.ytimg.com/vi/${videoId}/${suffix}.jpg`;
+}
+
+const YOUTUBE_THUMB_PATH = /\/(vi|vi_webp)\/([A-Za-z0-9_-]{6,})\/(?:default|mqdefault|hqdefault|sddefault|maxresdefault)\.(?:jpg|webp)(?=[?#]|$)/;
+
+/**
+ * Resizes hosts that take width/quality parameters in the URL. Anything else
+ * is returned untouched, so an unknown CDN still works at its own size.
+ */
+export function fitRemoteArtworkUrl(
+  url: string,
+  width: number,
+  quality: number,
+  webp: boolean,
+): string {
+  if (!/^https?:\/\//i.test(url)) return url;
+
+  // Unsplash: ?w=…&q=…&fm=webp
+  if (url.includes("images.unsplash.com")) {
+    try {
+      const parsed = new URL(url);
+      parsed.searchParams.set("w", String(width));
+      parsed.searchParams.set("q", String(quality));
+      if (webp) parsed.searchParams.set("fm", "webp");
+      return parsed.toString();
+    } catch {
+      return url;
+    }
+  }
+
+  // Google user content: =s512 / =w512-h512 suffix.
+  if (url.includes("googleusercontent.com")) {
+    if (/=s\d+(-c)?(?=$|[&#])/.test(url)) return url.replace(/=s\d+(-c)?(?=$|[&#])/, `=s${width}`);
+    if (/=w\d+-h\d+/.test(url)) return url.replace(/=w\d+-h\d+/, `=w${width}-h${width}`);
+    if (!url.includes("=")) {
+      return `${url}${url.includes("?") ? "&" : "="}w${width}-h${width}`;
+    }
+  }
+
+  return url;
+}
+
+/**
+ * Rewrites an artwork URL to the active size and format. YouTube, Unsplash and
+ * googleusercontent get real resize parameters; other hosts stay as-is.
  */
 export function fitArtworkUrlToQuality(
   url: string | null | undefined,
   role: ArtworkRole = "list",
 ): string {
   const value = url || "";
-  if (!value || !value.includes("i.ytimg.com")) return value;
+  if (!value) return value;
 
-  const quality = getActiveImageQuality();
-  let target: ArtworkSize | null = null;
-  if (quality === "data-saver") target = "mq";
-  else if (quality === "high" && role === "large") target = "max";
-  if (!target) return value;
+  const size = resolveArtworkSize("hq", role);
+  const webp = shouldUseWebpArtwork();
 
-  return value.replace(
-    /\/(maxres|sd|hq|mq)default\.jpg(?=[?#]|$)/,
-    `/${target}default.jpg`,
-  );
+  if (value.includes("i.ytimg.com")) {
+    const replaced = value.replace(YOUTUBE_THUMB_PATH, (_match, _kind, videoId) => {
+      const suffix = YOUTUBE_SIZE_SUFFIX[size];
+      return webp
+        ? `/vi_webp/${videoId}/${suffix}.webp`
+        : `/vi/${videoId}/${suffix}.jpg`;
+    });
+    if (replaced !== value) return replaced;
+    // A ytimg URL with an unexpected path: fall back to parameter sizing.
+    return fitRemoteArtworkUrl(value, ARTWORK_SIZE_WIDTH[size], 80, webp);
+  }
+
+  return fitRemoteArtworkUrl(value, ARTWORK_SIZE_WIDTH[size], 80, webp);
 }
 
 /** Convenience for headers that receive an already-built artwork URL. */

@@ -1947,3 +1947,89 @@ img[src*="maxresdefault"] {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ── Settings save toast ────────────────────────────────────────────────────
+   One slot, bottom-centre. Enters with a fade + slide-up, leaves with a short
+   fade. The tick mark pops a beat later so the eye lands on it. */
+@keyframes shubhu-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shubhu-toast-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
+
+@keyframes shubhu-toast-check {
+  0% {
+    transform: scale(0);
+  }
+  60% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes shubhu-check-pop {
+  0% {
+    transform: scale(0.9);
+  }
+  55% {
+    transform: scale(1.05);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.shubhu-settings-toast-in {
+  animation: shubhu-toast-in 220ms ease-out both;
+}
+
+.shubhu-settings-toast-out {
+  animation: shubhu-toast-out 200ms ease-in both;
+}
+
+.shubhu-settings-toast-check {
+  animation: shubhu-toast-check 300ms ease-out both;
+}
+
+.shubhu-check-pop {
+  animation: shubhu-check-pop 250ms ease-out both;
+}
+
+/* Artwork setting also trims the player cover on phones, so the layout matches
+   the lighter image request instead of upscaling a small thumbnail. */
+html[data-image-quality="data-saver"] .shubhu-mp-artworkStage {
+  max-width: 240px;
+  margin-inline: auto;
+}
+
+html[data-image-quality="high"] .shubhu-mp-artworkFrame {
+  max-width: 420px;
+  margin-inline: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-settings-toast-in,
+  .shubhu-settings-toast-out,
+  .shubhu-settings-toast-check,
+  .shubhu-check-pop {
+    animation: none;
+  }
+}

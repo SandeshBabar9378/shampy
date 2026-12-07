@@ -13,9 +13,10 @@ export { getArtworkUrlForRole };
 
 const YOUTUBE_THUMBNAIL_BASE = "https://i.ytimg.com";
 
-export type YouTubeArtworkQuality = "mq" | "hq" | "sd" | "max";
+export type YouTubeArtworkQuality = "default" | "mq" | "hq" | "sd" | "max";
 
 const YOUTUBE_THUMBNAIL_SUFFIXES: Record<YouTubeArtworkQuality, string> = {
+  default: "default.jpg",
   mq: "mqdefault.jpg",
   hq: "hqdefault.jpg",
   sd: "sddefault.jpg",
@@ -35,8 +36,8 @@ function qualityForMode(
 ): YouTubeArtworkQuality {
   // API routes run on the server, where only the `mode` query parameter is
   // available, so keep honouring it: data-saver is also the mode that trims
-  // API payloads.
-  if (mode === "low") return "mq";
+  // API payloads and asks for the 120px WebP thumbnails.
+  if (mode === "low") return role === "large" ? "mq" : "default";
   return resolveArtworkSize(quality, role);
 }
 
@@ -85,7 +86,7 @@ export function fitArtworkUrlToMode(url: string, mode: DataMode): string {
   // original data-saver rewrite here. On the client, the saved image quality is
   // the source of truth and `fitArtworkUrlToQuality` applies it.
   if (mode === "low" && url.includes("i.ytimg.com")) {
-    return url.replace(/\/(maxres|sd|hq)default\.jpg(?=[?#]|$)/, "/mqdefault.jpg");
+    return url.replace(/\/(maxres|sd|hq|mq)?default\.jpg(?=[?#]|$)/, "/default.jpg");
   }
   return fitArtworkUrlToQuality(url, "list");
 }
@@ -102,6 +103,8 @@ export function getYouTubeArtworkUrl(
 ): string | null {
   if (!videoId) return null;
   const effectiveQuality = qualityForMode(quality, mode, role);
+  // JPEG only: YouTube's /vi_webp/ thumbnails omit the CORS header that the
+  // canvas colour sampling needs, so data saver saves via the 120px size.
   return `${YOUTUBE_THUMBNAIL_BASE}/vi/${videoId}/${YOUTUBE_THUMBNAIL_SUFFIXES[effectiveQuality]}`;
 }
 
@@ -119,7 +122,9 @@ export function getDefaultArtworkFallbackUrl(): string {
 export function normalizeArtworkUrl(url: string | null | undefined): string {
   const value = (url || "").trim();
   if (!/^(https?:\/\/|\/)/i.test(value)) return getDefaultArtworkFallbackUrl();
-  return value;
+  // Apply the saved artwork size so collections/cards do not download a 480px
+  // thumbnail for a 48px slot in data saver.
+  return fitArtworkUrlToQuality(value, "list");
 }
 
 export function getTrackArtworkUrl(
