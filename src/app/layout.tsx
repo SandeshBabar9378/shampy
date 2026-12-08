@@ -33,12 +33,34 @@ const fraunces = Fraunces({
 });
 
 export const metadata: Metadata = {
-  title: "Shubhu",
-  description: "Shubhu — Your personal music player powered by YouTube",
+  title: "Shubhu — Music Web App for Beautiful People",
+  description: "Shubhu — Apni library, apna mood, bina ruke. Smooth playback, clean design, aur sab kuch ek jagah.",
   applicationName: "Shubhu",
+  alternates: {
+    canonical: "https://shubhu-version3.vercel.app",
+  },
   icons: {
-    icon: "/favicon.ico",
+    icon: [
+      { url: "/favicon.ico" },
+      { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+    ],
     apple: "/icons/apple-touch-icon.png",
+  },
+
+  openGraph: {
+    title: "Shubhu — Music Web App for Beautiful People",
+    description: "Shubhu — Apni library, apna mood, bina ruke. Smooth playback, clean design, aur sab kuch ek jagah.",
+    url: "https://shubhu-version3.vercel.app",
+    siteName: "Shubhu",
+    locale: "en_US",
+    images: [{ url: "/og-image.jpg", width: 1200, height: 630, alt: "Shubhu music web app" }],
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Shubhu — Music Web App for Beautiful People",
+    description: "Shubhu — Apni library, apna mood, bina ruke. Smooth playback, clean design, aur sab kuch ek jagah.",
+    images: ["/og-image.jpg"],
   },
   // iOS home-screen app: full-screen, opaque status bar so content never
   // slides under the clock/notch.
@@ -183,6 +205,17 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: homeModeBootstrap }} />
       </head>
       <body className="h-full overflow-hidden bg-[var(--background)] text-[var(--foreground)] font-sans">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify({
+              "@context": "https://schema.org",
+              "@type": "WebSite",
+              name: "Shubhu",
+              url: "https://shubhu-version3.vercel.app",
+            }),
+          }}
+        />
         <ThemeProvider>
           <PlayerProvider>{children}</PlayerProvider>
           <ServiceWorkerRegister />
