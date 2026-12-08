@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { ArrowLeft, Disc3, DownloadCloud, Play } from "lucide-react";
+import { ArrowLeft, Disc3, Download, ListMusic, Play, Check, Plus, MoreVertical, X } from "lucide-react";
+import { AnimatedShuffle } from "@/components/animations/MotionIcons";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
@@ -63,7 +64,7 @@ function testAlbumData(): AlbumData {
 
 export function AlbumView({ id }: { id: string }) {
   const { goBack: goDetailBack, label: detailBackLabel } = useDetailBack();
-  const { playTrack, downloadTracks, offlineIds, savedAlbums, toggleSavedAlbum } = usePlayer();
+  const { playTrack, playShuffledQueue, isShuffle, downloadTracks, offlineIds, savedAlbums, toggleSavedAlbum } = usePlayer();
   const { mode } = useDataMode();
   // Apple layout opt-in: phone only, and only while the saved Home layout is
   // "apple". Every other combination keeps the committed page.
@@ -278,24 +279,46 @@ export function AlbumView({ id }: { id: string }) {
                 </div>
               </div>
 
-              {/* Play action */}
-              <div className="flex items-center gap-4">
+              {/* Play, Shuffle, Save and Download actions */}
+              <div className="flex items-center gap-3 sm:gap-4">
                 {tracks.length > 0 && (
-                  <button
-                    onClick={() => playTrack(tracks[0], tracks, playOptions)}
-                    className="w-14 h-14 rounded-full bg-emerald-500 text-black flex items-center justify-center hover:scale-105 active:scale-95 transition-all shadow-xl shadow-emerald-500/20 cursor-pointer"
-                    title="Play Album"
-                  >
-                    <Play className="w-6 h-6 fill-black ml-0.5" />
-                  </button>
+                  <>
+                    <button
+                      onClick={() => playTrack(tracks[0], tracks, playOptions)}
+                      className="w-14 h-14 rounded-full bg-emerald-500 text-black flex items-center justify-center hover:scale-105 active:scale-95 transition-all shadow-xl shadow-emerald-500/20 cursor-pointer"
+                      title="Play Album"
+                      aria-label="Play Album"
+                    >
+                      <Play className="w-6 h-6 fill-black ml-0.5" />
+                    </button>
+                    <button
+                      onClick={() => void playShuffledQueue(tracks)}
+                      aria-pressed={isShuffle}
+                      aria-label="Shuffle Play Album"
+                      className={`w-11 h-11 rounded-full border flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer ${isShuffle ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-300 shadow-lg shadow-emerald-500/10" : "border-white/10 bg-neutral-900 text-neutral-300 hover:text-white hover:border-white/20"}`}
+                      title={isShuffle ? "Shuffle is on" : "Shuffle Play Album"}
+                    >
+                      <AnimatedShuffle active={isShuffle} className="w-5 h-5" />
+                    </button>
+                  </>
                 )}
+                <button
+                  onClick={toggleAlbumInLibrary}
+                  className={`flex h-11 w-11 items-center justify-center rounded-full border transition-all cursor-pointer active:scale-95 ${isAlbumSaved ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-300" : "border-white/10 bg-neutral-900 text-neutral-300 hover:border-white/20 hover:text-white"}`}
+                  title={isAlbumSaved ? "Remove from library" : "Save to library"}
+                  aria-pressed={isAlbumSaved}
+                >
+                  {isAlbumSaved ? <Check className="w-[18px] h-[18px]" /> : <Plus className="w-[18px] h-[18px]" />}
+                </button>
                 {tracks.length > 0 && (
                   <button
+                    type="button"
                     onClick={() => void handleDownloadAlbum()}
-                    className="sm:hidden flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-300 cursor-pointer"
+                    className="ml-auto w-11 h-11 shrink-0 rounded-full border border-white/15 bg-neutral-900/70 text-neutral-300 flex items-center justify-center hover:border-emerald-400/50 hover:bg-emerald-500/10 hover:text-emerald-300 active:scale-95 active:bg-emerald-500/20 transition-all cursor-pointer"
+                    title="Download Album"
+                    aria-label="Download Album"
                   >
-                    <DownloadCloud className="w-4 h-4" />
-                    Download Album
+                    <Download className="w-5 h-5" />
                   </button>
                 )}
               </div>

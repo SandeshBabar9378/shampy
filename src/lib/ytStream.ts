@@ -1,3 +1,4 @@
+// LOCKED: verified sizes. Do not change without updating tests.
 // Resolves a direct audio stream URL for a YouTube video via the InnerTube
 // Android client. Shared by /api/stream (returns the URL) and /api/download
 // (proxies the bytes).

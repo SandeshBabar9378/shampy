@@ -2033,3 +2033,16 @@ html[data-image-quality="high"] .shubhu-mp-artworkFrame {
     animation: none;
   }
 }
+
+/* Library cards: hold-to-drag must never trigger the browser's image callout,
+   text selection or native context menu on touch devices. */
+.library-grid,
+.library-grid * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.library-grid img {
+  -webkit-user-drag: none;
+}

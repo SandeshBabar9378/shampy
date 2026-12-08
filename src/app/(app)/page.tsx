@@ -21,6 +21,8 @@ import {
   History,
   Shuffle,
   ArrowLeft,
+  Check,
+  GripVertical,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -30,7 +32,7 @@ import { PlaylistCard } from "@/components/PlaylistCard";
 import { CreatePlaylistModal } from "@/components/CreatePlaylistModal";
 import { useAppShell } from "@/context/AppShellContext";
 import { usePlayer } from "@/context/PlayerContext";
-import type { Track } from "@/lib/types";
+import type { Playlist, SavedAlbum, SavedPlaylist, Track } from "@/lib/types";
 import { FEATURED_PLAYLISTS, CURATED_TRACKS } from "@/lib/musicProvider";
 import { useDominantColor } from "@/hooks/useDominantColor";
 import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
@@ -41,6 +43,7 @@ import { MobileHome } from "@/components/home/MobileHome";
 import { MobileHomeOld } from "@/components/home/MobileHomeOld";
 import { MobileHomeApple } from "@/components/home/MobileHomeApple";
 import { useHomeMode } from "@/hooks/useHomeMode";
+import { useLibraryPlaylistReorder } from "@/hooks/useLibraryPlaylistReorder";
 import { TopSongsCoverflow } from "@/components/home/TopSongsCoverflow";
 import { DOWNLOAD_TEST_NOTE } from "@/lib/testDownloadProvider";
 import { readCachedHomeChart, writeCachedHomeChart } from "@/lib/homeChart";
@@ -53,6 +56,35 @@ const LIBRARY_CHIPS = [
   { key: "artists", label: "Artists" },
   { key: "albums", label: "Albums" },
 ] as const;
+
+/** These Library cards keep their place on every device, in this order. */
+const LIBRARY_FIXED_IDS = ["fixed:liked", "fixed:recent", "fixed:downloads"] as const;
+
+/** One reorderable Library card: a special card, user playlist, saved playlist or album. */
+type LibraryEntry =
+  | { kind: "liked"; id: string; name: string; tracks: Track[]; href: string }
+  | { kind: "recent"; id: string; name: string; tracks: Track[]; href: string }
+  | { kind: "downloads"; id: string; name: string; tracks: Track[]; href: string }
+  | {
+      kind: "downloadtest";
+      id: string;
+      name: string;
+      tracks: Track[];
+      href: string;
+      coverUrl?: string;
+    }
+  | { kind: "playlist"; id: string; name: string; playlist: Playlist; href: string }
+  | { kind: "saved"; id: string; name: string; saved: SavedPlaylist; href: string }
+  | { kind: "album"; id: string; name: string; album: SavedAlbum; href: string };
+
+type LibraryApiTrack = {
+  videoId?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  thumbnail?: string;
+  duration?: number;
+};
 
 const LANGUAGE_PLAYLIST_MAP: Record<string, string[]> = {
   Hindi: [
@@ -113,7 +145,7 @@ const SearchResultRow = React.memo(function SearchResultRow({
 export default function Home() {
   const router = useRouter();
   const { currentView, setCurrentView, goBack, backLabel, searchQuery, setSearchQuery, searchSubmitNonce, submitSearch, openCreatePlaylist } = useAppShell();
-  const { user, playlists, savedPlaylists, savedAlbums, likedSongIds, followedArtists, playTrack, playShuffledQueue, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks } = usePlayer();
+  const { user, playlists, savedPlaylists, savedAlbums, likedSongIds, followedArtists, playTrack, playShuffledQueue, playNext, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
   const { mode: homeMode } = useHomeMode();
@@ -160,6 +192,102 @@ export default function Home() {
   const [mounted, setMounted] = useState(false);
   // Phone Library filters: tapping chips narrows the view; none selected = All.
   const [libraryFilters, setLibraryFilters] = useState<Array<"playlists" | "artists" | "albums">>([]);
+  const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
+
+  // Library playlist cards: right-click menu, pinning and pointer drag-reorder.
+  // Kept local to the Library; Player/queue/audio code is untouched.
+  const libraryGridRef = useRef<HTMLDivElement | null>(null);
+  const libraryTracksCache = useRef(new Map<string, Track[]>());
+  const libraryEntries = useMemo<LibraryEntry[]>(
+    () => [
+      {
+        kind: "liked" as const,
+        id: "fixed:liked",
+        name: "Liked Songs",
+        tracks: likedTracks,
+        href: "/?view=liked",
+      },
+      {
+        kind: "recent" as const,
+        id: "fixed:recent",
+        name: "Recently Played",
+        tracks: recentlyPlayed,
+        href: "/?view=recent",
+      },
+      {
+        kind: "downloads" as const,
+        id: "fixed:downloads",
+        name: "Downloads",
+        tracks: downloads,
+        href: "/?view=downloads",
+      },
+      ...(downloadTestPlaylistVisible && downloadTestPlaylist
+        ? [
+            {
+              kind: "downloadtest" as const,
+              id: `test:${downloadTestPlaylist.id}`,
+              name: downloadTestPlaylist.name,
+              tracks: downloadTestPlaylist.tracks ?? [],
+              href: `/playlist/${downloadTestPlaylist.id}`,
+              coverUrl: downloadTestPlaylist.coverUrl,
+            },
+          ]
+        : []),
+      ...playlists.map((pl) => ({
+        kind: "playlist" as const,
+        id: `p:${pl.id}`,
+        name: pl.name,
+        playlist: pl,
+        href: `/?playlist=${pl.id}`,
+      })),
+      ...savedPlaylists.map((sp) => ({
+        kind: "saved" as const,
+        id: `s:${sp.id}`,
+        name: sp.title,
+        saved: sp,
+        href: `/playlist/${sp.id}`,
+      })),
+      ...savedAlbums.map((album) => ({
+        kind: "album" as const,
+        id: `a:${album.id}`,
+        name: album.title,
+        album,
+        href: `/album/${album.id}`,
+      })),
+    ],
+    [
+      likedTracks,
+      recentlyPlayed,
+      downloads,
+      downloadTestPlaylist,
+      downloadTestPlaylistVisible,
+      playlists,
+      savedPlaylists,
+      savedAlbums,
+    ],
+  );
+  const {
+    orderedItems: orderedLibraryEntries,
+    reorderMode: libraryReorderMode,
+    beginReorder: beginLibraryReorder,
+    finishReorder: finishLibraryReorder,
+    menu: libraryMenu,
+    menuRef: libraryMenuRef,
+    closeMenu: closeLibraryMenu,
+    togglePin: toggleLibraryPin,
+    isPinned: isLibraryPinned,
+    isLocked: isLibraryLocked,
+    commitOrder,
+  } = useLibraryPlaylistReorder(libraryEntries, libraryGridRef, LIBRARY_FIXED_IDS);
+  const libraryMenuEntry = libraryMenu
+    ? libraryEntries.find((entry) => entry.id === libraryMenu.playlistId) ?? null
+    : null;
+
+  useEffect(() => {
+    if (!libraryNotice) return;
+    const timer = window.setTimeout(() => setLibraryNotice(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [libraryNotice]);
 
   // Recently played + language preference (SSR-safe, runs only after mount)
   useEffect(() => {
@@ -688,6 +816,173 @@ export default function Home() {
     goBack();
   };
 
+  // ── Library playlist card menu actions (existing playback/download helpers) ──
+  // Saved playlists/albums don't keep their tracks in the library payload, so
+  // load them from the same endpoint their own pages use (cached per card).
+  const loadLibraryEntryTracks = async (entry: LibraryEntry): Promise<Track[]> => {
+    if (entry.kind === "playlist") return entry.playlist.tracks ?? [];
+    if (
+      entry.kind === "liked" ||
+      entry.kind === "recent" ||
+      entry.kind === "downloads" ||
+      entry.kind === "downloadtest"
+    ) {
+      return entry.tracks;
+    }
+    const cached = libraryTracksCache.current.get(entry.id);
+    if (cached) return cached;
+    const url =
+      entry.kind === "saved"
+        ? `/api/playlist?id=${encodeURIComponent(entry.saved.id)}`
+        : `/api/album?id=${encodeURIComponent(entry.album.id)}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("Failed to load tracks");
+    const data: { tracks?: LibraryApiTrack[] } = await res.json();
+    const tracks: Track[] = (Array.isArray(data.tracks) ? data.tracks : [])
+      .filter((item): item is LibraryApiTrack & { videoId: string } => Boolean(item.videoId))
+      .map((item) => ({
+        id: item.videoId,
+        title: item.title || "Unknown track",
+        artist: item.artist || "Unknown artist",
+        album: item.album || "",
+        coverUrl: item.thumbnail || getDefaultArtworkFallbackUrl(),
+        duration: item.duration || 0,
+        youtubeId: item.videoId,
+      }));
+    libraryTracksCache.current.set(entry.id, tracks);
+    return tracks;
+  };
+
+  const libraryEntryDownloadGroup = (entry: LibraryEntry, total: number) => {
+    if (entry.kind === "playlist") {
+      return {
+        kind: "playlist" as const,
+        id: `playlist:${entry.playlist.id}`,
+        title: entry.name,
+        index: 0,
+        total,
+        artworkUrl: entry.playlist.coverUrl || undefined,
+        author: entry.playlist.userId || undefined,
+        description: entry.playlist.description || undefined,
+      };
+    }
+    if (entry.kind === "saved") {
+      return {
+        kind: "playlist" as const,
+        id: `playlist:${entry.saved.id}`,
+        title: entry.name,
+        index: 0,
+        total,
+        artworkUrl: entry.saved.thumbnail || undefined,
+        author: entry.saved.author || undefined,
+      };
+    }
+    if (entry.kind === "album") {
+      return {
+        kind: "album" as const,
+        id: `album:${entry.album.id}`,
+        title: entry.name,
+        index: 0,
+        total,
+        artworkUrl: entry.album.thumbnail || undefined,
+        author: entry.album.author || undefined,
+      };
+    }
+    return {
+      kind: "playlist" as const,
+      id: `playlist:${entry.id}`,
+      title: entry.name,
+      index: 0,
+      total,
+      artworkUrl:
+        entry.kind === "downloadtest"
+          ? entry.coverUrl || undefined
+          : entry.tracks[0]?.coverUrl || undefined,
+    };
+  };
+
+  const handleLibraryPlay = async () => {
+    const entry = libraryMenuEntry;
+    closeLibraryMenu();
+    if (!entry) return;
+    try {
+      const tracks = await loadLibraryEntryTracks(entry);
+      if (!tracks.length) { setLibraryNotice("No songs here"); return; }
+      void playTrack(tracks[0], tracks, playOptions);
+    } catch {
+      setLibraryNotice("Couldn't load playlist");
+    }
+  };
+
+  const handleLibraryAddToQueue = async () => {
+    const entry = libraryMenuEntry;
+    closeLibraryMenu();
+    if (!entry) return;
+    try {
+      const tracks = await loadLibraryEntryTracks(entry);
+      if (!tracks.length) { setLibraryNotice("No songs here"); return; }
+      const ids = new Set(queue.map((track) => track.id));
+      const additions = tracks.filter((track) => !ids.has(track.id));
+      if (additions.length > 0) setAppQueue([...queue, ...additions]);
+      setLibraryNotice(additions.length > 0 ? "Added to queue" : "Already in queue");
+    } catch {
+      setLibraryNotice("Couldn't load playlist");
+    }
+  };
+
+  const handleLibraryPlayNext = async () => {
+    const entry = libraryMenuEntry;
+    closeLibraryMenu();
+    if (!entry) return;
+    try {
+      const tracks = await loadLibraryEntryTracks(entry);
+      if (!tracks.length) { setLibraryNotice("No songs here"); return; }
+      // playNext inserts one track after the current one; reverse so the order stays.
+      [...tracks].reverse().forEach((track) => playNext(track));
+      setLibraryNotice("Playing next");
+    } catch {
+      setLibraryNotice("Couldn't load playlist");
+    }
+  };
+
+  const handleLibraryCopyLink = async () => {
+    const entry = libraryMenuEntry;
+    closeLibraryMenu();
+    if (!entry) return;
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}${entry.href}`);
+      setLibraryNotice("Link copied");
+    } catch {
+      setLibraryNotice("Could not copy link");
+    }
+  };
+
+  const handleLibraryDownload = async () => {
+    const entry = libraryMenuEntry;
+    closeLibraryMenu();
+    if (!entry) return;
+    try {
+      const tracks = await loadLibraryEntryTracks(entry);
+      if (!tracks.length) { setLibraryNotice("No songs to download"); return; }
+      const result = await downloadTracks(tracks, libraryEntryDownloadGroup(entry, tracks.length));
+      setLibraryNotice(
+        result.added.length > 0
+          ? `Downloading ${result.added.length} of ${tracks.length} songs…`
+          : "Those songs are already downloaded or queued.",
+      );
+    } catch {
+      setLibraryNotice("Couldn't load playlist");
+    }
+  };
+
+  const handleLibraryPin = () => {
+    const entry = libraryMenuEntry;
+    if (!entry) return;
+    const wasPinned = isLibraryPinned(entry.id);
+    toggleLibraryPin(entry.id);
+    setLibraryNotice(wasPinned ? "Unpinned" : "Pinned to top");
+  };
+
   // Step 2 & 3: Smart recommendations calculation
   const { topGenres, hasListeningHistory, madeForYouTracks, prioritizedPlaylists } = useMemo(() => {
     const genreCounts: Record<string, number> = {};
@@ -771,6 +1066,13 @@ export default function Home() {
   const showPlaylists = libraryShowAll || libraryFilters.includes("playlists");
   const showArtists = libraryShowAll || libraryFilters.includes("artists");
   const showAlbums = libraryShowAll || libraryFilters.includes("albums");
+  const visibleLibraryEntries = orderedLibraryEntries.filter((entry) => {
+    if (entry.kind === "album") return showAlbums;
+    if (entry.kind === "recent" || entry.kind === "downloads" || entry.kind === "downloadtest") {
+      return libraryShowAll;
+    }
+    return showPlaylists;
+  });
   const toggleLibraryFilter = (key: "playlists" | "artists" | "albums") => {
     setLibraryFilters((current) =>
       current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
@@ -873,7 +1175,7 @@ export default function Home() {
                         <div
                           key={`pop-${track.id}`}
                           onClick={() => playTrack(track, displayPopularTracks, playOptions)}
-                          className={`card-variant-${i % 4} w-[160px] sm:w-[172px] md:w-[180px] shrink-0 p-2.5 sm:p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl cursor-pointer group transition-all duration-300 border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5`}
+                          className={`card-variant-${i % 4} shubhu-thumb-card w-[160px] sm:w-[172px] md:w-[180px] shrink-0 p-2.5 sm:p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl cursor-pointer group transition-all duration-300 border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5`}
                         >
                           <div className="relative w-full aspect-square rounded-xl overflow-hidden mb-3 bg-neutral-800">
                             <img
@@ -882,7 +1184,7 @@ export default function Home() {
                               crossOrigin="anonymous"
                               referrerPolicy="no-referrer"
 
-                              loading="eager"
+                              loading="lazy"
 
                               decoding="async"
                               onError={(e) => {
@@ -922,7 +1224,7 @@ export default function Home() {
                         <div
                           key={`most-played-${track.id}-${idx}`}
                           onClick={() => playTrack(track, displayMostPlayed, playOptions)}
-                          className={`card-variant-${idx % 4} w-[160px] sm:w-[172px] md:w-[180px] shrink-0 p-2.5 sm:p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl cursor-pointer group transition-all duration-300 border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5`}
+                          className={`card-variant-${idx % 4} shubhu-thumb-card w-[160px] sm:w-[172px] md:w-[180px] shrink-0 p-2.5 sm:p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl cursor-pointer group transition-all duration-300 border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5`}
                         >
                           <div className="relative w-full aspect-square rounded-xl overflow-hidden mb-3 bg-neutral-800">
                             <img
@@ -931,7 +1233,7 @@ export default function Home() {
                               crossOrigin="anonymous"
                               referrerPolicy="no-referrer"
 
-                              loading="eager"
+                              loading="lazy"
 
                               decoding="async"
                               onError={(e) => {
@@ -978,7 +1280,7 @@ export default function Home() {
                         <div
                           key={track.id}
                           onClick={() => playTrack(track, madeForYouTracks, playOptions)}
-                          className={`card-variant-${idx % 4} w-[160px] sm:w-[172px] md:w-[180px] shrink-0 p-2.5 sm:p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl cursor-pointer group transition-all duration-300 border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5`}
+                          className={`card-variant-${idx % 4} shubhu-thumb-card w-[160px] sm:w-[172px] md:w-[180px] shrink-0 p-2.5 sm:p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl cursor-pointer group transition-all duration-300 border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5`}
                         >
                           <div className="relative w-full aspect-square rounded-xl overflow-hidden mb-3 bg-neutral-800">
                             <img
@@ -987,7 +1289,7 @@ export default function Home() {
                               crossOrigin="anonymous"
                               referrerPolicy="no-referrer"
 
-                              loading="eager"
+                              loading="lazy"
 
                               decoding="async"
                               onError={(e) => {
@@ -1010,7 +1312,7 @@ export default function Home() {
                   </div>
                 )}
 
-                <div data-edge-free className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
+                <div data-edge-free className="shubhu-thumb-grid grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
                   {prioritizedPlaylists.slice(0, 6).map((item, idx) => (
                     <div
                       key={item.id}
@@ -1024,7 +1326,7 @@ export default function Home() {
                           crossOrigin="anonymous"
                           referrerPolicy="no-referrer"
 
-                          loading="eager"
+                          loading="lazy"
 
                           decoding="async"
                           onError={(e) => {
@@ -1088,7 +1390,7 @@ export default function Home() {
                         key={pl.browseId}
                         onClick={() => router.push(`/playlist/${pl.browseId.replace(/^VL/, "")}`)}
                         title={pl.title}
-                        className={`card-variant-${idx % 4} w-[160px] sm:w-[172px] md:w-[180px] shrink-0 p-2.5 sm:p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl cursor-pointer group transition-all duration-300 border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5 flex flex-col`}
+                        className={`card-variant-${idx % 4} shubhu-thumb-card w-[160px] sm:w-[172px] md:w-[180px] shrink-0 p-2.5 sm:p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl cursor-pointer group transition-all duration-300 border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5 flex flex-col`}
                       >
                         <div className="relative w-full aspect-square rounded-xl overflow-hidden mb-3 bg-neutral-800">
                           <img
@@ -1097,7 +1399,7 @@ export default function Home() {
                             crossOrigin="anonymous"
                             referrerPolicy="no-referrer"
 
-                            loading="eager"
+                            loading="lazy"
 
                             decoding="async"
                             onError={(e) => {
@@ -1277,7 +1579,7 @@ export default function Home() {
                               crossOrigin="anonymous"
                               referrerPolicy="no-referrer"
 
-                              loading="eager"
+                              loading="lazy"
 
                               decoding="async"
                               onError={(e) => {
@@ -1340,7 +1642,7 @@ export default function Home() {
                                   crossOrigin="anonymous"
                                   referrerPolicy="no-referrer"
 
-                                  loading="eager"
+                                  loading="lazy"
 
                                   decoding="async"
                                   onError={(e) => {
@@ -1388,7 +1690,7 @@ export default function Home() {
                                 crossOrigin="anonymous"
                                 referrerPolicy="no-referrer"
 
-                                loading="eager"
+                                loading="lazy"
 
                                 decoding="async"
                                 onError={(e) => {
@@ -1429,7 +1731,7 @@ export default function Home() {
                                   crossOrigin="anonymous"
                                   referrerPolicy="no-referrer"
 
-                                  loading="eager"
+                                  loading="lazy"
 
                                   decoding="async"
                                   onError={(e) => {
@@ -1547,7 +1849,7 @@ export default function Home() {
                               crossOrigin="anonymous"
                               referrerPolicy="no-referrer"
 
-                              loading="eager"
+                              loading="lazy"
 
                               decoding="async"
                               onError={(e) => {
@@ -1743,18 +2045,33 @@ export default function Home() {
             <div className="space-y-6 animate-in fade-in duration-200">
               <div className="flex items-center justify-between">
                 <h1 className="text-3xl font-extrabold text-white tracking-tight">Your Library</h1>
-                <button
-                  onClick={() => openCreatePlaylist(null)}
-                  className="flex items-center gap-2 bg-neutral-900 hover:bg-neutral-800 text-white px-4 py-2 rounded-full text-xs font-semibold border border-neutral-800 transition-colors cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  New Playlist
-                </button>
+                <div className="flex items-center gap-2">
+                  {libraryReorderMode && (
+                    <button
+                      onClick={() => {
+                        finishLibraryReorder();
+                        setLibraryNotice("Reorder complete");
+                      }}
+                      className="flex items-center gap-2 rounded-full bg-[var(--theme-accent)] px-5 py-2.5 text-sm font-extrabold text-[var(--theme-accent-contrast)] shadow-lg shadow-black/40 ring-2 ring-white/30 transition-all cursor-pointer hover:scale-105 active:scale-95"
+                      aria-label="Finish reordering"
+                    >
+                      <Check className="w-4 h-4" strokeWidth={3} />
+                      Done
+                    </button>
+                  )}
+                  <button
+                    onClick={() => openCreatePlaylist(null)}
+                    className="flex items-center gap-2 bg-neutral-900 hover:bg-neutral-800 text-white px-4 py-2 rounded-full text-xs font-semibold border border-neutral-800 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    New Playlist
+                  </button>
+                </div>
               </div>
 
-              {/* Phone Library filters — one scrollable line of pills, multi-select */}
-              <div className="-mx-4 overflow-x-auto px-4 scrollbar-hide sm:hidden">
-                <div className="flex w-max items-center gap-2 pb-1">
+              {/* Library filters — one scrollable line of pills, multi-select */}
+              <div className="-mx-4 overflow-x-auto px-4 pb-1 scrollbar-hide sm:mx-0 sm:px-0">
+                <div className="flex w-max items-center gap-2">
                   {LIBRARY_CHIPS.map((chip) => {
                     const active =
                       chip.key === "all"
@@ -1783,140 +2100,213 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4">
-                {/* Liked Songs Card - Equal size to PlaylistCard */}
-                {showPlaylists && (
-                <div
-                  onClick={() => setCurrentView("liked")}
-                  className="group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105"
-                >
-                  <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 shubhu-home-gradient flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300" style={{ "--home-gradient": "var(--home-category-1)" } as React.CSSProperties}>
-                    <Heart className="w-10 h-10 sm:w-16 sm:h-16 text-white fill-white shadow-xl" />
-                  </div>
-                  <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">
-                    Liked Songs
-                  </h3>
-                  <p className="text-[11px] sm:text-xs text-neutral-400 truncate">
-                    {mounted ? likedSongIds.size : 0} songs
-                  </p>
+              {libraryReorderMode && (
+                <div className="flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-100">
+                  <GripVertical className="h-4 w-4 shrink-0 text-violet-300" />
+                  <span>
+                    Reorder mode — drag a card to its new place, then tap{" "}
+                    <span className="font-bold text-white">Done</span>.
+                    <span className="text-violet-200/70"> Pinned cards stay on top.</span>
+                  </span>
                 </div>
-                )}
+              )}
 
-                {/* Recently Played Card — mobile Library only */}
-                {libraryShowAll && (
-                <div
-                  onClick={() => setCurrentView("recent")}
-                  className="sm:hidden group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105"
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setCurrentView("recent");
-                    }
-                  }}
-                  aria-label="Recently Played"
-                >
-                  <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 shubhu-home-gradient flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300" style={{ "--home-gradient": "var(--home-category-3)" } as React.CSSProperties}>
-                    <History className="w-10 h-10 sm:w-16 sm:h-16 text-white shadow-xl" />
-                  </div>
-                  <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">
-                    Recently Played
-                  </h3>
-                  <p className="text-[11px] sm:text-xs text-neutral-400 truncate">
-                    {mounted ? recentlyPlayed.length : 0} songs
-                  </p>
-                </div>
-                )}
+              <div
+                ref={libraryGridRef}
+                onContextMenu={(e) => {
+                  // React-level guard: even if a child stops propagation, the
+                  // native menu never opens for a Library card.
+                  if ((e.target as HTMLElement).closest?.("[data-library-playlist-id]")) {
+                    e.preventDefault();
+                  }
+                }}
+                className="library-grid shubhu-thumb-grid grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4"
+              >
+                {mounted && visibleLibraryEntries.map((entry) => {
+                  const pinned = isLibraryPinned(entry.id);
+                  const locked = isLibraryLocked(entry.id);
+                  const reorderAdj =
+                    libraryReorderMode && !locked
+                      ? "outline outline-1 outline-dashed outline-violet-400/60 cursor-grab"
+                      : "";
+                  const pinBadge = pinned ? (
+                    <span
+                      className="absolute right-1.5 top-1.5 z-10 rounded-md bg-black/75 px-1.5 py-0.5 text-[11px] leading-none backdrop-blur-sm"
+                      title="Pinned to top"
+                      aria-label="Pinned to top"
+                    >
+                      📌
+                    </span>
+                  ) : null;
+                  const cardProps = {
+                    "data-library-playlist-id": entry.id,
+                    draggable: false,
+                    onDragStart: (e: React.DragEvent) => e.preventDefault(),
+                    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+                  };
+                  const specialClass =
+                    "group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105 select-none";
 
-                {/* Downloads Card â€” mobile Library only */}
-                {libraryShowAll && (
-                <div
-                  onClick={() => setCurrentView("downloads")}
-                  className="sm:hidden group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-neutral-800/40 hover:border-neutral-700/60 shadow-sm hover:shadow-xl hover:scale-105"
-                >
-                  <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 bg-gradient-to-br from-emerald-700 to-teal-400 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300">
-                    <Download className="w-10 h-10 sm:w-16 sm:h-16 text-white shadow-xl" />
-                  </div>
-                  <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">Downloads</h3>
-                  <p className="text-[11px] sm:text-xs text-neutral-400 truncate">{mounted ? downloads.length : 0} songs</p>
-                </div>
-                )}
+                  if (entry.kind === "liked") {
+                    return (
+                      <div
+                        key={entry.id}
+                        {...cardProps}
+                        onClick={() => setCurrentView("liked")}
+                        className={`${specialClass} ${reorderAdj}`}
+                      >
+                        <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 shubhu-home-gradient flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300" style={{ "--home-gradient": "var(--home-category-1)" } as React.CSSProperties}>
+                          <Heart className="w-10 h-10 sm:w-16 sm:h-16 text-white fill-white shadow-xl" />
+                          {pinBadge}
+                        </div>
+                        <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">
+                          Liked Songs
+                        </h3>
+                        <p className="text-[11px] sm:text-xs text-neutral-400 truncate">
+                          {entry.tracks.length} songs
+                        </p>
+                      </div>
+                    );
+                  }
 
-                {/* Temporary Download Test Playlist â€” mobile Library only */}
-                {libraryShowAll && mounted && downloadTestPlaylistVisible && (
-                  <div
-                    onClick={() => router.push(`/playlist/${downloadTestPlaylist.id}`)}
-                    className="sm:hidden group relative bg-neutral-900/60 hover:bg-neutral-800/80 p-2.5 rounded-lg sm:p-4 sm:rounded-xl transition-all duration-200 cursor-pointer flex flex-col border border-amber-400/30 hover:border-amber-300/60 shadow-sm hover:shadow-xl hover:scale-105"
-                  >
-                    <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 bg-neutral-800 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300">
-                      <img
-                        src={downloadTestPlaylist.coverUrl || getDefaultArtworkFallbackUrl()}
-                        alt={downloadTestPlaylist.name}
-                        loading="eager"
-                        decoding="async"
-                        className="w-full h-full object-cover"
+                  if (entry.kind === "recent") {
+                    return (
+                      <div
+                        key={entry.id}
+                        {...cardProps}
+                        onClick={() => setCurrentView("recent")}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setCurrentView("recent");
+                          }
+                        }}
+                        aria-label="Recently Played"
+                        className={`${specialClass} sm:hidden ${reorderAdj}`}
+                      >
+                        <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 shubhu-home-gradient flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300" style={{ "--home-gradient": "var(--home-category-3)" } as React.CSSProperties}>
+                          <History className="w-10 h-10 sm:w-16 sm:h-16 text-white shadow-xl" />
+                          {pinBadge}
+                        </div>
+                        <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">
+                          Recently Played
+                        </h3>
+                        <p className="text-[11px] sm:text-xs text-neutral-400 truncate">
+                          {entry.tracks.length} songs
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  if (entry.kind === "downloads") {
+                    return (
+                      <div
+                        key={entry.id}
+                        {...cardProps}
+                        onClick={() => setCurrentView("downloads")}
+                        className={`${specialClass} sm:hidden ${reorderAdj}`}
+                      >
+                        <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 bg-gradient-to-br from-emerald-700 to-teal-400 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300">
+                          <Download className="w-10 h-10 sm:w-16 sm:h-16 text-white shadow-xl" />
+                          {pinBadge}
+                        </div>
+                        <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">Downloads</h3>
+                        <p className="text-[11px] sm:text-xs text-neutral-400 truncate">{entry.tracks.length} songs</p>
+                      </div>
+                    );
+                  }
+
+                  if (entry.kind === "downloadtest") {
+                    return (
+                      <div
+                        key={entry.id}
+                        {...cardProps}
+                        onClick={() => router.push(entry.href)}
+                        className={`${specialClass} sm:hidden border-amber-400/30 hover:border-amber-300/60 ${reorderAdj}`}
+                      >
+                        <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 bg-neutral-800 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300">
+                          <img
+                            src={entry.coverUrl || getDefaultArtworkFallbackUrl()}
+                            alt={entry.name}
+                            loading="lazy"
+                            decoding="async"
+                            draggable={false}
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute left-2 top-2 rounded bg-amber-400 px-1.5 py-0.5 text-[9px] font-black text-black">
+                            TEST
+                          </span>
+                          {pinBadge}
+                        </div>
+                        <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">
+                          {entry.name}
+                        </h3>
+                        <p className="text-[11px] sm:text-xs text-amber-200/80 truncate">
+                          Temporary • {entry.tracks.length} songs
+                        </p>
+                        <p className="sr-only">{DOWNLOAD_TEST_NOTE}</p>
+                      </div>
+                    );
+                  }
+
+                  if (entry.kind === "album") {
+                    return (
+                      <PlaylistCard
+                        key={entry.id}
+                        libraryId={entry.id}
+                        pinned={isLibraryPinned(entry.id)}
+                        reorderMode={libraryReorderMode && !locked}
+                        playlist={{
+                          id: entry.album.id,
+                          name: entry.album.title,
+                          coverUrl: entry.album.thumbnail,
+                          trackCount: entry.album.trackCount,
+                          description: entry.album.author,
+                        }}
+                        onClick={() => router.push(`/album/${entry.album.id}`)}
+                        badge="Album"
+                        compact
                       />
-                      <span className="absolute left-2 top-2 rounded bg-amber-400 px-1.5 py-0.5 text-[9px] font-black text-black">
-                        TEST
-                      </span>
-                    </div>
-                    <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">
-                      {downloadTestPlaylist.name}
-                    </h3>
-                    <p className="text-[11px] sm:text-xs text-amber-200/80 truncate">
-                      Temporary â€¢ {downloadTestPlaylist.tracks?.length || 0} songs
-                    </p>
-                    <p className="sr-only">{DOWNLOAD_TEST_NOTE}</p>
-                  </div>
-                )}
-
-                {/* Custom Playlists */}
-                {showPlaylists && mounted && playlists.map((pl) => (
-                  <PlaylistCard
-                    key={pl.id}
-                    playlist={pl}
-                    compact
-                    onClick={() => setCurrentView(`playlist:${pl.id}`)}
-                    onPlay={
-                      pl.tracks && pl.tracks.length > 0
-                        ? () => playTrack(pl.tracks![0], pl.tracks, playOptions)
-                        : undefined
-                    }
-                  />
-                ))}
-
-                {/* Saved YouTube Playlists (after user-created playlists) */}
-                {showPlaylists && mounted && savedPlaylists.map((sp) => (
-                  <PlaylistCard
-                    key={`saved-${sp.id}`}
-                    playlist={{
-                      id: sp.id,
-                      name: sp.title,
-                      coverUrl: sp.thumbnail,
-                      trackCount: sp.trackCount,
-                    }}
-                    onClick={() => router.push(`/playlist/${sp.id}`)}
-                    compact
-                  />
-                ))}
-
-                {/* Albums saved from the album page's "+" */}
-                {showAlbums && mounted && savedAlbums.map((album) => (
-                  <PlaylistCard
-                    key={`album-${album.id}`}
-                    playlist={{
-                      id: album.id,
-                      name: album.title,
-                      coverUrl: album.thumbnail,
-                      trackCount: album.trackCount,
-                      description: album.author,
-                    }}
-                    onClick={() => router.push(`/album/${album.id}`)}
-                    badge="Album"
-                    compact
-                  />
-                ))}
+                    );
+                  }
+                  if (entry.kind === "saved") {
+                    return (
+                      <PlaylistCard
+                        key={entry.id}
+                        libraryId={entry.id}
+                        pinned={isLibraryPinned(entry.id)}
+                        reorderMode={libraryReorderMode && !locked}
+                        playlist={{
+                          id: entry.saved.id,
+                          name: entry.saved.title,
+                          coverUrl: entry.saved.thumbnail,
+                          trackCount: entry.saved.trackCount,
+                        }}
+                        onClick={() => router.push(`/playlist/${entry.saved.id}`)}
+                        compact
+                      />
+                    );
+                  }
+                  const pl = entry.playlist;
+                  return (
+                    <PlaylistCard
+                      key={entry.id}
+                      libraryId={entry.id}
+                      pinned={isLibraryPinned(entry.id)}
+                      reorderMode={libraryReorderMode && !locked}
+                      playlist={pl}
+                      compact
+                      onClick={() => setCurrentView(`playlist:${pl.id}`)}
+                      onPlay={
+                        pl.tracks && pl.tracks.length > 0
+                          ? () => playTrack(pl.tracks![0], pl.tracks, playOptions)
+                          : undefined
+                      }
+                    />
+                  );
+                })}
               </div>
 
               {/* Followed Artists (local-only, shown only when the user follows someone) */}
@@ -1946,7 +2336,7 @@ export default function Home() {
                           crossOrigin="anonymous"
                           referrerPolicy="no-referrer"
 
-                          loading="eager"
+                          loading="lazy"
 
                           decoding="async"
                           onError={(e) => {
@@ -2148,6 +2538,118 @@ export default function Home() {
             </div>
           )}
       </main>
+
+      {/* Library card menu — desktop right-click (all actions), phone long-press (Pin + Reorder). */}
+      {libraryMenu && libraryMenuEntry && (
+        <div
+          ref={libraryMenuRef}
+          role="menu"
+          aria-label={`${libraryMenuEntry.name} actions`}
+          className={`fixed z-[1000] overflow-hidden rounded-xl border border-white/10 bg-[#1e1e2a] py-1 text-sm text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)] ${
+            libraryMenu.compact ? "w-44" : "w-52"
+          }`}
+          style={{ left: libraryMenu.x, top: libraryMenu.y }}
+        >
+          {libraryMenu.compact ? (
+            <>
+              <p className="truncate px-4 pb-1 pt-1.5 text-[11px] font-semibold text-neutral-400">
+                {libraryMenuEntry.name}
+              </p>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleLibraryPin}
+                className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+              >
+                {isLibraryPinned(libraryMenuEntry.id) ? "📌 Unpin" : "📌 Pin to top"}
+              </button>
+              {!isLibraryLocked(libraryMenuEntry.id) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeLibraryMenu();
+                    beginLibraryReorder();
+                  }}
+                  className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+                >
+                  ↕ Reorder
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleLibraryPlay}
+                className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+              >
+                Play
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleLibraryAddToQueue}
+                className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+              >
+                Add to queue
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleLibraryPlayNext}
+                className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+              >
+                Play next
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleLibraryPin}
+                className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+              >
+                {isLibraryPinned(libraryMenuEntry.id) ? "Unpin" : "Pin to top"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void handleLibraryDownload()}
+                className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+              >
+                Download
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void handleLibraryCopyLink()}
+                className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+              >
+                Copy link
+              </button>
+              <div className="my-1 border-t border-white/10" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  closeLibraryMenu();
+                  beginLibraryReorder();
+                }}
+                disabled={isLibraryLocked(libraryMenuEntry.id)}
+                className="block w-full px-4 py-2.5 text-left hover:bg-white/10 disabled:cursor-not-allowed disabled:text-neutral-500 disabled:hover:bg-transparent"
+              >
+                Reorder
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {libraryNotice && (
+        <div className="fixed bottom-24 left-1/2 z-[1001] -translate-x-1/2 rounded-lg bg-neutral-800 px-4 py-2 text-sm text-white shadow-xl sm:bottom-8">
+          {libraryNotice}
+        </div>
+      )}
 
       {/* Playlist edit modal stays with the Home view it belongs to. */}
       <CreatePlaylistModal

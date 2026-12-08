@@ -141,16 +141,22 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
 
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekVal, setSeekVal] = useState(0);
-  const [showPlaylistDropdown, setShowPlaylistDropdown] = useState(false);
+  type PlayerPopover = "volume" | "lyrics" | "queue" | "sleep" | "playlist" | null;
+  const [activePopover, setActivePopover] = useState<PlayerPopover>(null);
   const [addedSuccess, setAddedSuccess] = useState(false);
-  const [isVolumeOpen, setIsVolumeOpen] = useState(false);
   const volumeControlRef = useRef<HTMLDivElement | null>(null);
+  const actionsControlRef = useRef<HTMLDivElement | null>(null);
 
   // Metrolist Feature Modals
-  const [showLyrics, setShowLyrics] = useState(false);
   const [showNowPlaying, setShowNowPlaying] = useState(false);
-  const [showSleepTimer, setShowSleepTimer] = useState(false);
-  const [showQueue, setShowQueue] = useState(false);
+  const isVolumeOpen = activePopover === "volume";
+  const showLyrics = activePopover === "lyrics";
+  const showQueue = activePopover === "queue";
+  const showSleepTimer = activePopover === "sleep";
+  const showPlaylistDropdown = activePopover === "playlist";
+  const togglePopover = (target: Exclude<PlayerPopover, null>) => {
+    setActivePopover((prev) => (prev === target ? null : target));
+  };
   const { mode } = useDataMode();
   // Re-render the bar when the saved image quality changes.
   useImageQuality();
@@ -175,14 +181,16 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
   }, [hasTrack]);
 
   useEffect(() => {
-    if (!isVolumeOpen) return;
+    if (!activePopover) return;
+    const activeContainer =
+      activePopover === "volume" ? volumeControlRef.current : actionsControlRef.current;
     const handleOutsideClick = (event: PointerEvent) => {
-      if (volumeControlRef.current && !volumeControlRef.current.contains(event.target as Node)) {
-        setIsVolumeOpen(false);
+      if (activeContainer && !activeContainer.contains(event.target as Node)) {
+        setActivePopover(null);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setIsVolumeOpen(false);
+      if (event.key === "Escape") setActivePopover(null);
     };
     document.addEventListener("pointerdown", handleOutsideClick);
     document.addEventListener("keydown", handleKeyDown);
@@ -190,13 +198,15 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
       document.removeEventListener("pointerdown", handleOutsideClick);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isVolumeOpen]);
+  }, [activePopover]);
 
   // If either panel closes, drop the popup state so it can't reappear later
   // without a fresh icon click when both panels are open again.
   useEffect(() => {
-    if (!bothSidebarsOpen) queueMicrotask(() => setIsVolumeOpen(false));
-  }, [bothSidebarsOpen]);
+    if (!bothSidebarsOpen && activePopover === "volume") {
+      queueMicrotask(() => setActivePopover(null));
+    }
+  }, [bothSidebarsOpen, activePopover]);
 
   const cover = getTrackArtworkUrl(currentTrack, "hq", mode);
   const dominantColor = useDominantColor(getTrackArtworkUrl(currentTrack, "hq", mode));
@@ -245,9 +255,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
   const handleSeekCommit = () => { setIsSeeking(false); seek(seekVal); };
 
   const toggleSleepTimerMenu = () => {
-    setShowSleepTimer((open) => !open);
-    setShowLyrics(false);
-    setShowQueue(false);
+    togglePopover("sleep");
   };
 
   return (
@@ -401,7 +409,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
         <div className={`flex items-center justify-end gap-1.5 lg:gap-2 min-w-0 ${panelsOpen ? "shrink-0" : "flex-1"} ${compactPlayer || panelsOpen ? "" : "w-[28%]"}`}>
           <div ref={volumeControlRef} className="relative flex shrink-0">
             <button
-              onClick={() => setIsVolumeOpen((open) => !open)}
+              onClick={() => togglePopover("volume")}
               className="text-white hover:text-white/80 cursor-pointer transition-colors"
               title="Volume"
               aria-label="Volume controls"
@@ -459,13 +467,11 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
           )}
 
           {/* Add to Playlist button right of volume */}
-          <div className="relative flex shrink-0 items-center gap-1">
+          <div ref={actionsControlRef} className="relative flex shrink-0 items-center gap-1">
             {/* Lyrics side panel */}
             <button
               onClick={() => {
-                setShowLyrics(!showLyrics);
-                setShowQueue(false);
-                setShowSleepTimer(false);
+                togglePopover("lyrics");
                 setShowNowPlaying(false);
               }}
               className={`${compactPlayer ? "hidden" : "hidden md:block"} p-1.5 cursor-pointer transition-colors ${
@@ -477,11 +483,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
             </button>
 
             <button
-              onClick={() => {
-                setShowQueue(!showQueue);
-                setShowLyrics(false);
-                setShowSleepTimer(false);
-              }}
+              onClick={() => togglePopover("queue")}
               className={`${compactPlayer ? "hidden" : "hidden md:block"} p-1.5 cursor-pointer transition-colors ${
                 showQueue ? "text-emerald-400" : "text-white hover:text-white/80"
               }`}
@@ -508,9 +510,9 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
             </div>
 
             <button
-              onClick={() => setShowPlaylistDropdown(!showPlaylistDropdown)}
+              onClick={() => togglePopover("playlist")}
               className={`${compactPlayer ? "hidden" : "hidden xl:block"} p-1.5 cursor-pointer transition-colors ${
-                addedSuccess ? "text-emerald-400" : "text-white hover:text-white/80"
+                addedSuccess ? "text-emerald-400" : showPlaylistDropdown ? "text-emerald-400" : "text-white hover:text-white/80"
               }`}
               title="Add to Playlist"
               aria-label="Add to Playlist"
@@ -521,9 +523,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
             <button
               onClick={() => {
                 setShowNowPlaying(true);
-                setShowLyrics(false);
-                setShowSleepTimer(false);
-                setShowQueue(false);
+                setActivePopover(null);
               }}
               className="p-1.5 cursor-pointer text-white hover:text-white/80 transition-colors"
               title="Now Playing"
@@ -534,19 +534,19 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
             {/* Overlays */}
             {showLyrics && (
               <div className="absolute right-0 bottom-12 z-50">
-                <LyricsPanel onClose={() => setShowLyrics(false)} />
+                <LyricsPanel onClose={() => setActivePopover(null)} />
               </div>
             )}
 
             {showQueue && (
               <div className="absolute right-0 bottom-12 z-50">
-                <QueueReorder onClose={() => setShowQueue(false)} />
+                <QueueReorder onClose={() => setActivePopover(null)} />
               </div>
             )}
 
             {showSleepTimer && (
               <div className="absolute right-0 bottom-12 z-50">
-                <SleepTimer onClose={() => setShowSleepTimer(false)} />
+                <SleepTimer onClose={() => setActivePopover(null)} />
               </div>
             )}
 
@@ -563,7 +563,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
                       key={pl.id}
                       onClick={async () => {
                         await addToPlaylist(pl.id, currentTrack);
-                        setShowPlaylistDropdown(false);
+                        setActivePopover(null);
                         setAddedSuccess(true);
                         setTimeout(() => setAddedSuccess(false), 2000);
                       }}

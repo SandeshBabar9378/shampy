@@ -1,8 +1,10 @@
 import type { DataMode } from "@/lib/dataMode";
 import {
+  buildImageProxyUrl,
   fitArtworkUrlToQuality,
   getActiveImageQuality,
   getArtworkUrlForRole,
+  IMAGE_QUALITY_TARGET_WIDTH,
   resolveArtworkSize,
   type ArtworkRole,
 } from "@/lib/imageQuality";
@@ -34,10 +36,7 @@ function qualityForMode(
   mode: DataMode,
   role: ArtworkRole = "list",
 ): YouTubeArtworkQuality {
-  // API routes run on the server, where only the `mode` query parameter is
-  // available, so keep honouring it: data-saver is also the mode that trims
-  // API payloads and asks for the 120px WebP thumbnails.
-  if (mode === "low") return "mq";
+  if (mode === "low") return role === "large" ? "mq" : "default";
   return resolveArtworkSize(quality, role);
 }
 
@@ -83,10 +82,13 @@ function smallestThumbnailUrl(
  */
 export function fitArtworkUrlToMode(url: string, mode: DataMode): string {
   // Server-side API routes only know the `mode` query parameter, so keep the
-  // original data-saver rewrite here. On the client, the saved image quality is
+  // data-saver resize proxy here. On the client, the saved image quality is
   // the source of truth and `fitArtworkUrlToQuality` applies it.
-  if (mode === "low" && url.includes("i.ytimg.com")) {
-    return url.replace(/\/(maxres|sd|hq|mq)?default\.jpg(?=[?#]|$)/, "/mqdefault.jpg");
+  if (mode === "low" && /^https?:\/\//i.test(url)) {
+    const source = url.includes("i.ytimg.com")
+      ? url.replace(/\/(maxres|sd|hq|mq)?default\.jpg(?=[?#]|$)/, "/mqdefault.jpg")
+      : url;
+    return buildImageProxyUrl(source, IMAGE_QUALITY_TARGET_WIDTH["data-saver"].list, 70);
   }
   return fitArtworkUrlToQuality(url, "list");
 }
@@ -96,16 +98,22 @@ const DEFAULT_ARTWORK_FALLBACK = "https://images.unsplash.com/photo-151452525316
 export function getYouTubeArtworkUrl(
   videoId: string | undefined,
   // hq is the reliable 480x360 thumbnail. maxres is often missing (it returns
-  // a 120x90 placeholder), so UI callers use hq and low mode uses mq.
+  // a 120x90 placeholder), so UI callers use hq and low mode uses /api/image.
   quality: YouTubeArtworkQuality = "hq",
   mode: DataMode = "high",
   role: ArtworkRole = "list",
 ): string | null {
   if (!videoId) return null;
-  const effectiveQuality = qualityForMode(quality, mode, role);
-  // JPEG only: YouTube's /vi_webp/ thumbnails omit the CORS header that the
-  // canvas colour sampling needs, so data saver saves via the 120px size.
-  return `${YOUTUBE_THUMBNAIL_BASE}/vi/${videoId}/${YOUTUBE_THUMBNAIL_SUFFIXES[effectiveQuality]}`;
+  if (mode === "low") {
+    const targetWidth = IMAGE_QUALITY_TARGET_WIDTH["data-saver"][role];
+    return buildImageProxyUrl(
+      `${YOUTUBE_THUMBNAIL_BASE}/vi/${videoId}/mqdefault.jpg`,
+      targetWidth,
+      70,
+    );
+  }
+  const baseUrl = `${YOUTUBE_THUMBNAIL_BASE}/vi/${videoId}/${YOUTUBE_THUMBNAIL_SUFFIXES[quality]}`;
+  return fitArtworkUrlToQuality(baseUrl, role);
 }
 
 export function getDefaultArtworkFallbackUrl(): string {
@@ -180,11 +188,11 @@ export function getStableTrackArtworkUrl(
   // came back from an API as a maxres URL is not downloaded at full size.
   if (mode === "low" || getActiveImageQuality() === "data-saver") {
     const lowQualityUrl = track?.youtubeId
-      ? getYouTubeArtworkUrl(track.youtubeId, "mq", "low", "list")
+      ? getYouTubeArtworkUrl(track.youtubeId, "default", "low", role)
       : null;
     return (
       lowQualityUrl ||
-      fitArtworkUrlToQuality(track?.coverUrl || "", "list") ||
+      fitArtworkUrlToQuality(track?.coverUrl || "", role) ||
       getDefaultArtworkFallbackUrl()
     );
   }

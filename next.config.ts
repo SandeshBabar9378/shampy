@@ -5,6 +5,11 @@ const nextConfig: NextConfig = {
   images: {
     // Next 16 only allows q=75 by default; the coverflow asks for q=90.
     qualities: [75, 90],
+    // Allow local /api/image resize proxy with query params and other local assets.
+    localPatterns: [
+      { pathname: "/api/image" },
+      { pathname: "/**" },
+    ],
     // Needed now that the coverflow no longer uses `unoptimized`.
     remotePatterns: [
       { protocol: "https", hostname: "i.ytimg.com", pathname: "/**" },

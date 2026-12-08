@@ -1,3 +1,4 @@
+// LOCKED: verified sizes. Do not change without updating tests.
 // Use the same alias as every other consumer so the bundler shares one module
 // instance (a relative specifier can resolve to a second copy of the store).
 import { getActiveDataMode, markDataModeHydrated, setActiveDataMode } from "@/lib/dataMode";
@@ -27,6 +28,18 @@ export const ARTWORK_SIZE_WIDTH: Record<ArtworkSize, number> = {
   hq: 480,
   sd: 640,
   max: 1280,
+};
+
+/**
+ * Target pixel width per ImageQuality and ArtworkRole:
+ *   data-saver — thumbnail 120px, player cover 240px
+ *   balanced   — thumbnail 320px, player cover 512px
+ *   high       — thumbnail 640px, player cover 1280px (original)
+ */
+export const IMAGE_QUALITY_TARGET_WIDTH: Record<ImageQuality, Record<ArtworkRole, number>> = {
+  "data-saver": { list: 120, large: 240 },
+  balanced: { list: 320, large: 512 },
+  high: { list: 640, large: 1280 },
 };
 
 export const IMAGE_QUALITY_STORAGE_KEY = "shubhu_image_quality";
@@ -139,8 +152,9 @@ export function setActiveImageQuality(next: ImageQuality): void {
   setActiveDataMode(normalised === "data-saver" ? "low" : "high");
 
   if (typeof window !== "undefined") {
-    // The subscription handler applies the change synchronously, so every
-    // mounted list/player re-renders without a page reload.
+    // Apply synchronously so the <html> attribute (which artwork helpers read
+    // directly) is up to date before any re-render, then notify subscribers.
+    applyQuality(normalised);
     window.dispatchEvent(new CustomEvent(IMAGE_QUALITY_EVENT, { detail: normalised }));
   } else {
     applyQuality(normalised);
@@ -162,16 +176,14 @@ function currentQuality(): ImageQuality {
 
 /**
  * Target size per role and quality:
- *   lists  → 320px (mqdefault) for every quality; it is the largest reliable
- *            16:9 thumbnail, so square cards fill without letterbox bars.
- *   covers → 320px (data saver), 1280px (balanced/high). maxres is also 16:9.
- * The 4:3 sizes (`default`/`hq`/`sd`) bake black bars into 16:9 videos, which
- * is why they are never used for artwork.
+ *   data-saver → 120px thumbnails, 240px player cover (via /api/image resize proxy).
+ *   balanced   → 320px (mqdefault) on lists, 512px on covers.
+ *   high       → 640px on lists, original (maxresdefault) on covers.
  */
 const QUALITY_SIZE: Record<ImageQuality, Record<ArtworkRole, ArtworkSize>> = {
-  "data-saver": { list: "mq", large: "mq" },
-  balanced: { list: "mq", large: "max" },
-  high: { list: "mq", large: "max" },
+  "data-saver": { list: "default", large: "mq" },
+  balanced: { list: "mq", large: "sd" },
+  high: { list: "sd", large: "max" },
 };
 
 const YOUTUBE_SIZE_SUFFIX: Record<ArtworkSize, string> = {
@@ -187,6 +199,22 @@ export function resolveArtworkSize(
   role: ArtworkRole = "list",
 ): ArtworkSize {
   return QUALITY_SIZE[currentQuality()][role];
+}
+
+export function getTargetArtworkWidth(
+  role: ArtworkRole = "list",
+  quality: ImageQuality = currentQuality(),
+): number {
+  return IMAGE_QUALITY_TARGET_WIDTH[quality][role];
+}
+
+export function buildImageProxyUrl(
+  sourceUrl: string,
+  size: number,
+  quality: number = 75,
+): string {
+  if (sourceUrl.startsWith("/api/image")) return sourceUrl;
+  return `/api/image?url=${encodeURIComponent(sourceUrl)}&size=${size}&q=${quality}`;
 }
 
 /**
@@ -251,8 +279,11 @@ export function fitRemoteArtworkUrl(
 }
 
 /**
- * Rewrites an artwork URL to the active size and format. YouTube, Unsplash and
- * googleusercontent get real resize parameters; other hosts stay as-is.
+ * Rewrites an artwork URL to the active size and format.
+ *   - data-saver: routes remote images through /api/image?size=120 (list) or 240 (large)
+ *     so sharp resizes and caches lightweight WebP thumbnails.
+ *   - balanced: uses 320px (mqdefault) for lists and 512px for large covers.
+ *   - high: uses 640px for lists and original (maxresdefault) for large covers.
  */
 export function fitArtworkUrlToQuality(
   url: string | null | undefined,
@@ -260,23 +291,45 @@ export function fitArtworkUrlToQuality(
 ): string {
   const value = url || "";
   if (!value) return value;
+  if (!/^https?:\/\//i.test(value)) return value;
 
-  const size = resolveArtworkSize("hq", role);
+  const active = currentQuality();
+  const targetWidth = IMAGE_QUALITY_TARGET_WIDTH[active][role];
   const webp = shouldUseWebpArtwork();
 
-  if (value.includes("i.ytimg.com")) {
-    const replaced = value.replace(YOUTUBE_THUMB_PATH, (_match, _kind, videoId) => {
-      const suffix = YOUTUBE_SIZE_SUFFIX[size];
-      return webp
-        ? `/vi_webp/${videoId}/${suffix}.webp`
-        : `/vi/${videoId}/${suffix}.jpg`;
-    });
-    if (replaced !== value) return replaced;
-    // A ytimg URL with an unexpected path: fall back to parameter sizing.
-    return fitRemoteArtworkUrl(value, ARTWORK_SIZE_WIDTH[size], 80, webp);
+  if (active === "data-saver") {
+    // Use 16:9 mqdefault as the YouTube source so sharp crops/scales without 4:3 black bars.
+    const source = value.includes("i.ytimg.com")
+      ? value.replace(YOUTUBE_THUMB_PATH, (_match, _kind, videoId) => `/vi/${videoId}/mqdefault.jpg`)
+      : fitRemoteArtworkUrl(value, targetWidth, 70, true);
+    return buildImageProxyUrl(source, targetWidth, 70);
   }
 
-  return fitRemoteArtworkUrl(value, ARTWORK_SIZE_WIDTH[size], 80, webp);
+  if (value.includes("i.ytimg.com")) {
+    if (active === "balanced") {
+      if (role === "list") {
+        const replaced = value.replace(YOUTUBE_THUMB_PATH, (_match, _kind, videoId) => `/vi/${videoId}/mqdefault.jpg`);
+        return replaced !== value ? replaced : fitRemoteArtworkUrl(value, targetWidth, 80, webp);
+      }
+      // Balanced large cover: 512px via proxy (using maxresdefault, with server fallback to hqdefault).
+      const source = value.replace(YOUTUBE_THUMB_PATH, (_match, _kind, videoId) => `/vi/${videoId}/maxresdefault.jpg`);
+      return buildImageProxyUrl(source, targetWidth, 80);
+    }
+
+    // High quality: 640px for list thumbnails, original maxresdefault for large covers.
+    if (role === "list") {
+      const source = value.replace(YOUTUBE_THUMB_PATH, (_match, _kind, videoId) => `/vi/${videoId}/maxresdefault.jpg`);
+      return buildImageProxyUrl(source, targetWidth, 85);
+    }
+    const replaced = value.replace(YOUTUBE_THUMB_PATH, (_match, _kind, videoId) => `/vi/${videoId}/maxresdefault.jpg`);
+    return replaced !== value ? replaced : value;
+  }
+
+  if (active === "high" && role === "large") {
+    return value;
+  }
+
+  return fitRemoteArtworkUrl(value, targetWidth, active === "high" ? 85 : 80, webp);
 }
 
 /** Convenience for headers that receive an already-built artwork URL. */

@@ -178,6 +178,13 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
 
   const handleDragPointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
+      // Don't start a drag when the user clicks an interactive element inside
+      // the header (e.g. the close button). Otherwise pointer capture on the
+      // header swallows the button's click and the close button stops working.
+      const target = e.target as HTMLElement | null;
+      if (target && (target.closest("button") || target.closest("[role=\"button\"]"))) {
+        return;
+      }
       // Desktop only: skip on narrow viewports (md breakpoint = 768px)
       if (window.innerWidth < 768) return;
       // Only primary button

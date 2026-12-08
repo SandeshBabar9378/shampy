@@ -472,7 +472,7 @@ export function MobileHomeOld() {
                     src={fitArtworkUrlToQuality(mix.coverUrl, "list")}
                     alt=""
                     referrerPolicy="no-referrer"
-                    loading="eager"
+                    loading="lazy"
                     decoding="async"
                     onError={(e) => applyStableArtworkFallback(e.currentTarget)}
                     className="aspect-square w-full rounded-xl object-cover scale-[1.18]"

@@ -26,11 +26,12 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
     if (fallbackCoverUrl) {
       return (
         <img
+          draggable={false}
           src={normalizeArtworkUrl(fallbackCoverUrl)}
           alt="Playlist cover"
           crossOrigin="anonymous"
           referrerPolicy="no-referrer"
-          loading="eager"
+          loading="lazy"
           decoding="async"
           onError={(e) => {
             e.currentTarget.src = DEFAULT_FALLBACK;
@@ -50,6 +51,7 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
   if (images.length === 1) {
     return (
       <img
+        draggable={false}
         src={images[0]}
         alt="Playlist cover"
         crossOrigin="anonymous"
@@ -70,12 +72,13 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
       <div className={`${className} grid grid-cols-2 overflow-hidden`}>
         {images.map((src, i) => (
           <img
+            draggable={false}
             key={i}
             src={src}
             alt=""
             crossOrigin="anonymous"
             referrerPolicy="no-referrer"
-            loading="eager"
+            loading="lazy"
             decoding="async"
             onError={(e) => {
               e.currentTarget.src = DEFAULT_FALLBACK;
@@ -94,12 +97,13 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
         <div className="flex-1 grid grid-cols-2">
           {images.slice(0, 2).map((src, i) => (
             <img
+              draggable={false}
               key={i}
               src={src}
               alt=""
               crossOrigin="anonymous"
               referrerPolicy="no-referrer"
-              loading="eager"
+              loading="lazy"
               decoding="async"
               onError={(e) => {
                 e.currentTarget.src = DEFAULT_FALLBACK;
@@ -110,11 +114,12 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
         </div>
         <div className="flex-1">
           <img
+          draggable={false}
             src={images[2]}
             alt=""
             crossOrigin="anonymous"
             referrerPolicy="no-referrer"
-            loading="eager"
+            loading="lazy"
             decoding="async"
             onError={(e) => {
               e.currentTarget.src = DEFAULT_FALLBACK;
@@ -131,12 +136,13 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
     <div className={`${className} grid grid-cols-2 grid-rows-2 overflow-hidden`}>
       {images.map((src, i) => (
         <img
+          draggable={false}
           key={i}
           src={src}
           alt=""
           crossOrigin="anonymous"
           referrerPolicy="no-referrer"
-          loading="eager"
+          loading="lazy"
           decoding="async"
           onError={(e) => {
             e.currentTarget.src = DEFAULT_FALLBACK;

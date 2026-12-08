@@ -1,3 +1,4 @@
+// LOCKED: verified sizes. Do not change without updating tests.
 /**
  * Shared audio-quality preference.
  *

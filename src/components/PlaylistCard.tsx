@@ -16,9 +16,15 @@ interface PlaylistCardProps {
   compact?: boolean;
   /** Small tag on the artwork (e.g. "Album") so mixed Library cards stay distinct. */
   badge?: string;
+  /** Stable id used by the Library drag-reorder / context menu. */
+  libraryId?: string;
+  /** Shows the pin marker when the card is pinned to the top of the Library. */
+  pinned?: boolean;
+  /** Adds the grab/dashed affordance while Library reorder mode is active. */
+  reorderMode?: boolean;
 }
 
-export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className = "", compact = false, badge }: PlaylistCardProps) {
+export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className = "", compact = false, badge, libraryId, pinned = false, reorderMode = false }: PlaylistCardProps) {
   const getPlaylistTrackCount = (playlistId: string): number => {
     if (typeof window === "undefined") return playlist.tracks?.length ?? playlist.trackCount ?? 0;
     try {
@@ -35,8 +41,12 @@ export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className
 
   return (
     <div
+      data-library-playlist-id={libraryId}
+      draggable={false}
+      onDragStart={(e) => e.preventDefault()}
+      onContextMenu={libraryId ? (e) => e.preventDefault() : undefined}
       onClick={onClick}
-      className={`card-variant-${variant % 4} ${className || (compact ? "w-full" : "w-[160px] sm:w-[172px] md:w-[180px] shrink-0")} group relative flex max-w-none flex-col bg-neutral-900/50 hover:bg-neutral-800/80 ${compact ? "p-2.5 rounded-lg sm:p-3.5 sm:rounded-2xl" : "p-3.5 rounded-2xl"} transition-all duration-300 cursor-pointer border border-white/5 hover:border-[var(--theme-accent)]/20 shadow-md hover:shadow-2xl hover:-translate-y-1.5 select-none`}
+      className={`card-variant-${variant % 4} ${className || (compact ? "w-full" : "shubhu-thumb-card w-[160px] sm:w-[172px] md:w-[180px] shrink-0")} group relative flex max-w-none flex-col bg-neutral-900/50 hover:bg-neutral-800/80 ${compact ? "p-2.5 rounded-lg sm:p-3.5 sm:rounded-2xl" : "p-3.5 rounded-2xl"} transition-all duration-300 cursor-pointer border border-white/5 hover:border-[var(--theme-accent)]/20 shadow-md hover:shadow-2xl hover:-translate-y-1.5 select-none ${reorderMode ? "outline outline-1 outline-dashed outline-violet-400/60 cursor-grab" : ""}`}
     >
       <div className={`relative aspect-square w-full overflow-hidden bg-neutral-800 shadow-md ${compact ? "rounded-lg mb-2 sm:rounded-xl sm:mb-3" : "rounded-xl mb-3"}`}>
         <PlaylistCollage
@@ -48,6 +58,16 @@ export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className
         {badge && (
           <span className="absolute left-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white backdrop-blur-sm">
             {badge}
+          </span>
+        )}
+
+        {pinned && (
+          <span
+            className="absolute right-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[11px] leading-none backdrop-blur-sm"
+            title="Pinned to top"
+            aria-label="Pinned to top"
+          >
+            📌
           </span>
         )}
 

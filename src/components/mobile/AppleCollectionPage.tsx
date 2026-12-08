@@ -73,6 +73,8 @@ export function AppleCollectionPage({
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
+  const [showDownloadNotice, setShowDownloadNotice] = useState<boolean>(false);
+  const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
   const showToast = (message: string) => {
     setToast(message);
