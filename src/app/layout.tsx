@@ -33,6 +33,7 @@ const fraunces = Fraunces({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://shubhu-version3.vercel.app"),
   title: "Shubhu — Music Web App for Beautiful People",
   description: "Shubhu — Apni library, apna mood, bina ruke. Smooth playback, clean design, aur sab kuch ek jagah.",
   applicationName: "Shubhu",
