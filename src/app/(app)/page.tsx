@@ -24,6 +24,7 @@ import {
   Check,
   GripVertical,
   Folder,
+  Disc3,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -47,6 +48,9 @@ import { useHomeMode } from "@/hooks/useHomeMode";
 import { useLibraryPlaylistReorder } from "@/hooks/useLibraryPlaylistReorder";
 import { FolderCard } from "@/components/library/FolderCard";
 import { FolderSheet } from "@/components/library/FolderSheet";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { MenuPortal } from "@/components/MenuPortal";
+import { SectionCardMenu } from "@/components/library/SectionCardMenu";
 import { LibraryArtistsRow } from "@/components/library/LibraryArtistsRow";
 import { AddArtistModal, type LibraryArtist } from "@/components/library/AddArtistModal";
 import { ArtistPageEditor } from "@/components/artist-page/ArtistPageEditor";
@@ -67,7 +71,10 @@ const LIBRARY_CHIPS = [
   { key: "playlists", label: "Playlists" },
   { key: "artists", label: "Artists" },
   { key: "albums", label: "Albums" },
+  { key: "folders", label: "Folders" },
 ] as const;
+
+type LibraryFilterKey = "playlists" | "artists" | "albums" | "folders";
 
 /** These Library cards keep their place on every device, in this order. */
 const LIBRARY_FIXED_IDS = ["fixed:liked", "fixed:recent", "fixed:downloads"] as const;
@@ -240,7 +247,7 @@ export default function Home() {
   const [languagePreference, setLanguagePreference] = useState<string>("Hindi");
   const [mounted, setMounted] = useState(false);
   // Phone Library filters: tapping chips narrows the view; none selected = All.
-  const [libraryFilters, setLibraryFilters] = useState<Array<"playlists" | "artists" | "albums">>([]);
+  const [libraryFilters, setLibraryFilters] = useState<LibraryFilterKey[]>([]);
   const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
   // Library "Artists" row: public artist pages this account added, newest first.
   const [libraryArtists, setLibraryArtists] = useState<LibraryArtist[]>([]);
@@ -264,6 +271,16 @@ export default function Home() {
     null,
   );
   const [folderBusy, setFolderBusy] = useState(false);
+  // Folder marked for deletion; the in-app dialog asks before it is removed.
+  const [folderToDelete, setFolderToDelete] = useState<{ id: string; name: string } | null>(null);
+  // Folder-card actions menu (3-dot, right-click or the folder header button).
+  const [folderCardMenu, setFolderCardMenu] = useState<{ x: number; y: number; folderId: string } | null>(
+    null,
+  );
+  // Artist cards use the same custom menu as playlists: no browser menu.
+  const [artistMenu, setArtistMenu] = useState<{ x: number; y: number; name: string; href: string } | null>(
+    null,
+  );
   const folderItemOwners = useMemo(() => {
     const owners = new Map<string, string>();
     for (const folder of libraryFolders) {
@@ -368,7 +385,8 @@ export default function Home() {
     return () => window.removeEventListener("storage", onStorage);
   }, [inLibraryOrFolder, loadLibraryFolders]);
 
-  const handleMoveToFolder = async (folderId: string) => {
+  // Copy, not move: the card stays in the Library and also shows in the folder.
+  const handleCopyToFolder = async (folderId: string) => {
       const target = folderSheetFor;
       if (!target || folderBusy) return;
       setFolderBusy(true);
@@ -381,7 +399,7 @@ export default function Home() {
       });
       setFolderBusy(false);
       setFolderSheetFor(null);
-      setLibraryNotice(ok ? `Moved to ${name}` : "Couldn't move item");
+      setLibraryNotice(ok ? `Copied to ${name}` : "Couldn't copy item");
   };
 
   const handleCreateFolder = async (name: string) => {
@@ -395,7 +413,7 @@ export default function Home() {
       });
       setFolderBusy(false);
       setFolderSheetFor(null);
-      setLibraryNotice(ok ? `Moved to ${name}` : "Couldn't create folder");
+      setLibraryNotice(ok ? `Copied to ${name}` : "Couldn't create folder");
   };
 
   const handleRemoveFromFolder = async () => {
@@ -408,11 +426,22 @@ export default function Home() {
     setLibraryNotice(ok ? "Removed from folder" : "Couldn't remove item");
   };
 
-  const handleDeleteFolder = async (folderId: string) => {
-      if (!window.confirm("Delete this folder? The playlists and albums inside stay in your library.")) return;
-      const ok = await postLibraryFolders({ action: "delete_folder", folderId });
-      setLibraryNotice(ok ? "Folder deleted" : "Couldn't delete folder");
-      if (ok && currentView === `folder:${folderId}`) goBack();
+  // The delete itself runs from the in-app confirmation dialog.
+  const handleDeleteFolder = (folderId: string) => {
+    const folder = libraryFolders.find((item) => item.id === folderId);
+    setFolderCardMenu(null);
+    setFolderToDelete({ id: folderId, name: folder?.name ?? "this folder" });
+  };
+
+  const confirmDeleteFolder = async () => {
+    const target = folderToDelete;
+    if (!target) return;
+    setFolderToDelete(null);
+    setFolderBusy(true);
+    const ok = await postLibraryFolders({ action: "delete_folder", folderId: target.id });
+    setFolderBusy(false);
+    setLibraryNotice(ok ? "Folder deleted" : "Couldn't delete folder");
+    if (ok && currentView === `folder:${target.id}`) goBack();
   };
 
   // Library playlist cards: right-click menu, pinning and pointer drag-reorder.
@@ -487,6 +516,14 @@ export default function Home() {
       savedAlbums,
     ],
   );
+  // Albums are their own category: they no longer sit inside the playlist grid.
+  const albumEntries = useMemo(
+    () =>
+      libraryEntries.filter(
+        (entry): entry is Extract<LibraryEntry, { kind: "album" }> => entry.kind === "album",
+      ),
+    [libraryEntries],
+  );
   const {
     orderedItems: orderedLibraryEntries,
     reorderMode: libraryReorderMode,
@@ -532,6 +569,108 @@ export default function Home() {
   const libraryMenuEntry = libraryMenu
     ? libraryEntries.find((entry) => entry.id === libraryMenu.playlistId) ?? null
     : null;
+
+  // Folder contents get their own reorder mode, order and pins. The scope keeps
+  // the saved arrangement apart from the Library and from every other folder.
+  const folderGridRef = useRef<HTMLDivElement | null>(null);
+  const {
+    orderedItems: orderedFolderEntries,
+    reorderMode: folderReorderMode,
+    beginReorder: beginFolderReorder,
+    finishReorder: finishFolderReorder,
+    menu: folderMenu,
+    menuRef: folderMenuRef,
+    closeMenu: closeFolderMenu,
+    togglePin: toggleFolderPin,
+    isPinned: isFolderPinned,
+    openMenuAt: openFolderMenuAt,
+  } = useLibraryPlaylistReorder(activeFolderEntries, folderGridRef, [], {
+    scope: activeFolderId ? `folder:${activeFolderId}` : "folder:none",
+    onCardLongPress: (entryId) => {
+      const entry = activeFolderEntries.find((item) => item.id === entryId);
+      const target = entry ? folderItemOfEntry(entry) : null;
+      if (entry && target) setFolderSheetFor({ ...target, name: entry.name });
+    },
+  });
+
+  // The Albums section reorders and pins on its own, like a folder.
+  const albumGridRef = useRef<HTMLDivElement | null>(null);
+  const {
+    orderedItems: orderedAlbumEntries,
+    reorderMode: albumReorderMode,
+    beginReorder: beginAlbumReorder,
+    finishReorder: finishAlbumReorder,
+    menu: albumMenu,
+    menuRef: albumMenuRef,
+    closeMenu: closeAlbumMenu,
+    togglePin: toggleAlbumPin,
+    isPinned: isAlbumPinned,
+    openMenuAt: openAlbumMenuAt,
+  } = useLibraryPlaylistReorder(albumEntries, albumGridRef, [], { scope: "library:albums" });
+
+  const albumMenuEntry = albumMenu
+    ? albumEntries.find((entry) => entry.id === albumMenu.playlistId) ?? null
+    : null;
+
+  const folderMenuEntry = folderMenu
+    ? activeFolderEntries.find((entry) => entry.id === folderMenu.playlistId) ?? null
+    : null;
+
+  // Leaving the Library or a folder ends reorder mode, so the dashed outlines
+  // and the Done button never stay on after the person goes back.
+  useEffect(() => {
+    if (currentView !== "library" && libraryReorderMode) finishLibraryReorder();
+  }, [currentView, libraryReorderMode, finishLibraryReorder]);
+  useEffect(() => {
+    if (!currentView.startsWith("folder:") && folderReorderMode) finishFolderReorder();
+  }, [currentView, folderReorderMode, finishFolderReorder]);
+  useEffect(() => {
+    if (currentView !== "library" && albumReorderMode) finishAlbumReorder();
+  }, [currentView, albumReorderMode, finishAlbumReorder]);
+
+  // Close the artist menu on an outside press, Escape or a scroll.
+  useEffect(() => {
+    if (!artistMenu) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[role="menu"][data-artist-menu]')) return;
+      setArtistMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setArtistMenu(null);
+    };
+    const onScroll = () => setArtistMenu(null);
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [artistMenu]);
+
+  // Close the folder-card menu on an outside press, Escape or a scroll.
+  useEffect(() => {
+    if (!folderCardMenu) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[role="menu"][aria-label="Folder actions"]')) return;
+      setFolderCardMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFolderCardMenu(null);
+    };
+    const onScroll = () => setFolderCardMenu(null);
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [folderCardMenu]);
 
   useEffect(() => {
     if (!libraryNotice) return;
@@ -1327,16 +1466,18 @@ export default function Home() {
   const showPlaylists = libraryShowAll || libraryFilters.includes("playlists");
   const showArtists = libraryShowAll || libraryFilters.includes("artists");
   const showAlbums = libraryShowAll || libraryFilters.includes("albums");
+  const showFolders = libraryShowAll || libraryFilters.includes("folders");
+  // A folder is a copy: the card keeps its place in the Library while it also
+  // shows inside the folder, so nothing is filtered out here.
   const visibleLibraryEntries = orderedLibraryEntries.filter((entry) => {
-    const folderTarget = folderItemOfEntry(entry);
-    if (folderTarget && folderItemOwners.has(folderItemKey(folderTarget.type, folderTarget.id))) return false;
-    if (entry.kind === "album") return showAlbums;
+    // Albums render in their own section below the folders.
+    if (entry.kind === "album") return false;
     if (entry.kind === "recent" || entry.kind === "downloads" || entry.kind === "downloadtest") {
       return libraryShowAll;
     }
     return showPlaylists;
   });
-  const toggleLibraryFilter = (key: "playlists" | "artists" | "albums") => {
+  const toggleLibraryFilter = (key: LibraryFilterKey) => {
     setLibraryFilters((current) =>
       current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
     );
@@ -1344,6 +1485,7 @@ export default function Home() {
   const hasLibraryMatches =
     libraryShowAll ||
     showPlaylists ||
+    (showFolders && libraryFolders.length > 0) ||
     (showAlbums && savedAlbums.length > 0) ||
     (showArtists && (libraryArtists.length > 0 || followedArtists.length > 0));
 
@@ -1786,8 +1928,10 @@ export default function Home() {
                 searchArtists.forEach((a) => {
                   matchingArtistsMap.set(a.name.toLowerCase(), a);
                 });
+                // Key on title AND artist: several artists can release an album
+                // with the same name, and dropping one hid the right album.
                 searchAlbums.forEach((a) => {
-                  matchingAlbumsMap.set(a.title.toLowerCase(), a);
+                  matchingAlbumsMap.set(`${a.title.toLowerCase()}|${a.artist.toLowerCase()}`, a);
                 });
 
                 // Add search tracks matching
@@ -1802,8 +1946,9 @@ export default function Home() {
                     }
                   }
                   if (track.album && (queryLower.length > 2 && track.album.toLowerCase().includes(queryLower))) {
-                    if (!matchingAlbumsMap.has(track.album.toLowerCase())) {
-                      matchingAlbumsMap.set(track.album.toLowerCase(), {
+                    const albumKey = `${track.album.toLowerCase()}|${track.artist.toLowerCase()}`;
+                    if (!matchingAlbumsMap.has(albumKey)) {
+                      matchingAlbumsMap.set(albumKey, {
                         title: track.album,
                         artist: track.artist,
                         cover: track.coverUrl,
@@ -2410,33 +2555,6 @@ export default function Home() {
                 </div>
               </div>
 
-              {(showPlaylists || showAlbums) && libraryFolders.length > 0 && (
-                <div>
-                  <div className="mb-2 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Folder className="h-4 w-4 text-[var(--theme-accent)]" />
-                      <h2 className="text-sm font-extrabold tracking-tight text-white">Folders</h2>
-                    </div>
-                    <span className="font-mono text-[11px] text-neutral-500">{libraryFolders.length}</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4">
-                    {libraryFolders.map((folder) => (
-                      <FolderCard
-                        key={folder.id}
-                        name={folder.name}
-                        count={folder.items.length}
-                        covers={folder.items
-                          .map((item) => coverOfEntry(entryByFolderKey.get(folderItemKey(item.type, item.id))))
-                          .filter((url): url is string => Boolean(url))
-                          .slice(0, 4)}
-                        onOpen={() => setCurrentView(`folder:${folder.id}`)}
-                        onDelete={() => void handleDeleteFolder(folder.id)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {libraryReorderMode && (
                 <div className="flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-100">
                   <GripVertical className="h-4 w-4 shrink-0 text-violet-300" />
@@ -2649,10 +2767,125 @@ export default function Home() {
                 })}
               </div>
 
+              {/* Folders sit after the albums and before the artists row. */}
+              {showFolders && libraryFolders.length > 0 && (
+                <div
+                  onContextMenu={(event) => {
+                    const el = (event.target as HTMLElement).closest?.(
+                      "[data-library-folder-id]",
+                    ) as HTMLElement | null;
+                    const folderId = el?.dataset.libraryFolderId;
+                    if (!folderId) return;
+                    event.preventDefault();
+                    setFolderCardMenu({ x: event.clientX, y: event.clientY, folderId });
+                  }}
+                >
+                  <div className="mb-2 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Folder className="h-4 w-4 text-[var(--theme-accent)]" />
+                      <h2 className="text-sm font-extrabold tracking-tight text-white">Folders</h2>
+                    </div>
+                    <span className="font-mono text-[11px] text-neutral-500">{libraryFolders.length}</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4">
+                    {libraryFolders.map((folder) => (
+                      <FolderCard
+                        key={folder.id}
+                        folderId={folder.id}
+                        name={folder.name}
+                        count={folder.items.length}
+                        covers={folder.items
+                          .map((item) => coverOfEntry(entryByFolderKey.get(folderItemKey(item.type, item.id))))
+                          .filter((url): url is string => Boolean(url))
+                          .slice(0, 4)}
+                        onOpen={() => setCurrentView(`folder:${folder.id}`)}
+                        onMenu={(x, y) => setFolderCardMenu({ x, y, folderId: folder.id })}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Albums: their own category, after Folders and before Artists. */}
+              {showAlbums && orderedAlbumEntries.length > 0 && (
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Disc3 className="h-4 w-4 text-[var(--theme-accent)]" />
+                      <h2 className="text-sm font-extrabold tracking-tight text-white">Albums</h2>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {albumReorderMode && (
+                        <button
+                          onClick={() => {
+                            finishAlbumReorder();
+                            setLibraryNotice("Reorder complete");
+                          }}
+                          className="flex items-center gap-2 rounded-full bg-[var(--theme-accent)] px-4 py-2 text-xs font-extrabold text-[var(--theme-accent-contrast)] shadow-lg shadow-black/40 ring-2 ring-white/30 transition-all cursor-pointer hover:scale-105 active:scale-95"
+                          aria-label="Finish reordering albums"
+                        >
+                          <Check className="w-4 h-4" strokeWidth={3} />
+                          Done
+                        </button>
+                      )}
+                      <span className="font-mono text-[11px] text-neutral-500">{orderedAlbumEntries.length}</span>
+                    </div>
+                  </div>
+
+                  {albumReorderMode && (
+                    <div className="mb-2 flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-100">
+                      <GripVertical className="h-4 w-4 shrink-0 text-violet-300" />
+                      <span>
+                        Reorder mode — drag an album to its new place, then tap{" "}
+                        <span className="font-bold text-white">Done</span>.
+                      </span>
+                    </div>
+                  )}
+
+                  <div
+                    ref={albumGridRef}
+                    onContextMenu={(e) => {
+                      if ((e.target as HTMLElement).closest?.("[data-library-playlist-id]")) {
+                        e.preventDefault();
+                      }
+                    }}
+                    className="library-grid shubhu-thumb-grid grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4"
+                  >
+                    {orderedAlbumEntries.map((entry) => (
+                      <PlaylistCard
+                        key={entry.id}
+                        libraryId={entry.id}
+                        onMenu={(x, y) => openAlbumMenuAt(x, y, entry.id)}
+                        pinned={isAlbumPinned(entry.id)}
+                        reorderMode={albumReorderMode}
+                        playlist={{
+                          id: entry.album.id,
+                          name: entry.album.title,
+                          coverUrl: entry.album.thumbnail,
+                          trackCount: entry.album.trackCount,
+                          description: entry.album.author,
+                        }}
+                        onClick={() => router.push(`/album/${entry.album.id}`)}
+                        badge="Album"
+                        compact
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Artists added to the Library (public artist pages) */}
               {showArtists && (
                 <LibraryArtistsRow
                   artists={libraryArtists}
+                  onArtistMenu={(x, y, artist) =>
+                    setArtistMenu({
+                      x,
+                      y,
+                      name: artist.displayName,
+                      href: `/u/${encodeURIComponent(artist.slug)}`,
+                    })
+                  }
                   signedIn={Boolean(user?.email)}
                   hasOwnPage={hasOwnArtistPage}
                   onAdd={() => {
@@ -2697,6 +2930,15 @@ export default function Home() {
                         key={artist.browseId}
                         href={`/artist/${artist.browseId}`}
                         title={artist.name}
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          setArtistMenu({
+                            x: event.clientX,
+                            y: event.clientY,
+                            name: artist.name,
+                            href: `/artist/${artist.browseId}`,
+                          });
+                        }}
                         className="shubhu-thumb-card group flex w-[148px] shrink-0 snap-start flex-col bg-neutral-900/50 p-2.5 text-center hover:bg-neutral-800/70 sm:w-[160px] sm:p-3.5 rounded-lg sm:rounded-2xl border border-white/5 hover:border-[var(--theme-accent)]/20 shadow-md hover:shadow-2xl hover:-translate-y-1 transition-all duration-300"
                       >
                         <span className="relative mb-2 block aspect-square w-full overflow-hidden rounded-full border border-white/10 shadow-md sm:mb-3">
@@ -2735,11 +2977,14 @@ export default function Home() {
           {activeFolder && (
             <div className="space-y-5 animate-in fade-in duration-200">
               <button
-                onClick={() => goBack()}
-                className="inline-flex min-h-11 items-center gap-2 text-sm text-neutral-400 hover:text-white cursor-pointer sm:hidden"
+                onClick={() => {
+                  if (folderReorderMode) finishFolderReorder();
+                  goBack();
+                }}
+                className="inline-flex min-h-11 items-center gap-2 text-sm text-neutral-400 hover:text-white cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
-                {backLabel}
+                Back to Library
               </button>
 
               <div className="flex flex-wrap items-end justify-between gap-3">
@@ -2752,25 +2997,72 @@ export default function Home() {
                     {activeFolderEntries.length} {activeFolderEntries.length === 1 ? "item" : "items"}
                   </p>
                 </div>
-                <button
-                  onClick={() => void handleDeleteFolder(activeFolder.id)}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-neutral-900 px-4 text-xs font-semibold text-rose-300 transition-colors hover:border-rose-400/40 cursor-pointer"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  Delete folder
-                </button>
+                <div className="flex items-center gap-2">
+                  {folderReorderMode && (
+                    <button
+                      onClick={() => {
+                        finishFolderReorder();
+                        setLibraryNotice("Reorder complete");
+                      }}
+                      className="flex items-center gap-2 rounded-full bg-[var(--theme-accent)] px-5 py-2.5 text-sm font-extrabold text-[var(--theme-accent-contrast)] shadow-lg shadow-black/40 ring-2 ring-white/30 transition-all cursor-pointer hover:scale-105 active:scale-95"
+                      aria-label="Finish reordering"
+                    >
+                      <Check className="w-4 h-4" strokeWidth={3} />
+                      Done
+                    </button>
+                  )}
+                  <button
+                    onClick={() => void handleDeleteFolder(activeFolder.id)}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-neutral-900 px-4 text-xs font-semibold text-rose-300 transition-colors hover:border-rose-400/40 cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Delete folder
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Folder actions"
+                    title="Folder actions"
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setFolderCardMenu({
+                        x: rect.right - 8,
+                        y: rect.bottom + 6,
+                        folderId: activeFolder.id,
+                      });
+                    }}
+                    className="flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-neutral-900 text-neutral-300 transition-colors hover:text-white hover:border-white/20 cursor-pointer"
+                  >
+                    <MoreVertical className="h-5 w-5" />
+                  </button>
+                </div>
               </div>
+
+              {folderReorderMode && (
+                <div className="flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-100">
+                  <GripVertical className="h-4 w-4 shrink-0 text-violet-300" />
+                  <span>
+                    Reorder mode — drag a card to its new place, then tap{" "}
+                    <span className="font-bold text-white">Done</span>.
+                    <span className="text-violet-200/70"> Pinned cards stay on top.</span>
+                  </span>
+                </div>
+              )}
 
               {activeFolderEntries.length === 0 ? (
                 <p className="rounded-2xl border border-dashed border-white/10 px-4 py-10 text-center text-sm text-neutral-400">
-                  This folder is empty. Long-press a playlist or album in your Library to move it here.
+                  This folder is empty. Long-press a playlist or album in your Library and choose Copy to folder.
                 </p>
               ) : (
                 <div
-                  ref={libraryGridRef}
+                  ref={folderGridRef}
                   className="library-grid shubhu-thumb-grid grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4"
+                  onContextMenu={(event) => {
+                    if ((event.target as HTMLElement).closest?.("[data-library-playlist-id]")) {
+                      event.preventDefault();
+                    }
+                  }}
                 >
-                  {activeFolderEntries.map((entry) => {
+                  {orderedFolderEntries.map((entry) => {
                     const playlist: Playlist | null =
                       entry.kind === "playlist"
                         ? entry.playlist
@@ -2803,8 +3095,10 @@ export default function Home() {
                         compact
                         badge={entry.kind === "album" ? "Album" : undefined}
                         playlist={playlist}
+                        pinned={isFolderPinned(entry.id)}
+                        reorderMode={folderReorderMode}
                         onClick={openEntry}
-                        onMenu={(x, y) => openLibraryMenuAt(x, y, entry.id)}
+                        onMenu={(x, y) => openFolderMenuAt(x, y, entry.id)}
                         onPlay={
                           entry.kind === "playlist" && entry.playlist.tracks && entry.playlist.tracks.length > 0
                             ? () => playTrack(entry.playlist.tracks![0], entry.playlist.tracks, playOptions)
@@ -2995,13 +3289,15 @@ export default function Home() {
           )}
       </main>
 
+      {/* Every fixed menu lives on <body> so the shell can never clip it. */}
+      <MenuPortal>
       {/* Library card menu — desktop right-click (all actions), phone long-press (Pin + Reorder). */}
       {libraryMenu && libraryMenuEntry && (
         <div
           ref={libraryMenuRef}
           role="menu"
           aria-label={`${libraryMenuEntry.name} actions`}
-          className={`fixed z-[1000] overflow-hidden rounded-xl border border-white/10 bg-[#1e1e2a] py-1 text-sm text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)] ${
+          className={`fixed z-[1200] max-h-[calc(100vh-16px)] overflow-y-auto rounded-xl border border-white/10 bg-[#1e1e2a] py-1 text-sm text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)] ${
             libraryMenu.compact ? "w-44" : "w-52"
           }`}
           style={{ left: libraryMenu.x, top: libraryMenu.y }}
@@ -3095,7 +3391,7 @@ export default function Home() {
                   }}
                   className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
                 >
-                  Move to folder…
+                  Copy to folder…
                 </button>
               )}
               <div className="my-1 border-t border-white/10" />
@@ -3115,6 +3411,155 @@ export default function Home() {
           )}
         </div>
       )}
+
+      {/* Artist actions: right-click any artist card for the same menu style. */}
+      {artistMenu && (
+        <>
+          <div className="fixed inset-0 z-[1199]" onClick={() => setArtistMenu(null)} />
+          <div
+            role="menu"
+            data-artist-menu="true"
+            aria-label={`${artistMenu.name} actions`}
+            className="fixed z-[1200] w-52 overflow-hidden rounded-xl border border-white/10 bg-[#1e1e2a] py-1 text-sm text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)]"
+            style={{
+              left: Math.max(8, Math.min(artistMenu.x, (typeof window === "undefined" ? 0 : window.innerWidth) - 216)),
+              top: Math.max(8, Math.min(artistMenu.y, (typeof window === "undefined" ? 0 : window.innerHeight) - 130)),
+            }}
+          >
+            <p className="truncate px-4 pb-1 pt-1.5 text-[11px] font-semibold text-neutral-400">
+              {artistMenu.name}
+            </p>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const href = artistMenu.href;
+                setArtistMenu(null);
+                router.push(href);
+              }}
+              className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+            >
+              Open artist
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const href = artistMenu.href;
+                setArtistMenu(null);
+                void navigator.clipboard
+                  ?.writeText(`${window.location.origin}${href}`)
+                  .then(() => setLibraryNotice("Link copied"))
+                  .catch(() => setLibraryNotice("Couldn't copy link"));
+              }}
+              className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+            >
+              Copy link
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* Folder actions: folder-card 3-dot, folder right-click and the folder header button. */}
+      {folderCardMenu && (
+        <>
+          <div className="fixed inset-0 z-[999]" onClick={() => setFolderCardMenu(null)} />
+          <div
+            role="menu"
+            aria-label="Folder actions"
+            className="fixed z-[1200] max-h-[calc(100vh-16px)] w-52 overflow-y-auto rounded-xl border border-white/10 bg-[#1e1e2a] py-1 text-sm text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)]"
+            style={{
+              left: Math.max(8, Math.min(folderCardMenu.x - 208, (typeof window === "undefined" ? 0 : window.innerWidth) - 216)),
+              top: Math.max(8, Math.min(folderCardMenu.y, (typeof window === "undefined" ? 0 : window.innerHeight) - 120)),
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const folderId = folderCardMenu.folderId;
+                setFolderCardMenu(null);
+                setCurrentView(`folder:${folderId}`);
+                beginFolderReorder();
+              }}
+              className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+            >
+              ↕ Reorder folder
+            </button>
+            <div className="my-1 border-t border-white/10" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleDeleteFolder(folderCardMenu.folderId)}
+              className="block w-full px-4 py-2.5 text-left text-rose-300 hover:bg-rose-500/10"
+            >
+              Delete folder
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* Card menu inside a folder: copy, pin and reorder for that folder only. */}
+      {folderMenu && folderMenuEntry && (
+        <SectionCardMenu
+          menuRef={folderMenuRef}
+          position={folderMenu}
+          name={folderMenuEntry.name}
+          pinned={isFolderPinned(folderMenuEntry.id)}
+          onCopy={
+            folderItemOfEntry(folderMenuEntry)
+              ? () => {
+                  const target = folderItemOfEntry(folderMenuEntry);
+                  if (!target) return;
+                  closeFolderMenu();
+                  setFolderSheetFor({ ...target, name: folderMenuEntry.name });
+                }
+              : undefined
+          }
+          onPin={() => {
+            const wasPinned = isFolderPinned(folderMenuEntry.id);
+            toggleFolderPin(folderMenuEntry.id);
+            setLibraryNotice(wasPinned ? "Unpinned" : "Pinned to top");
+          }}
+          onReorder={() => {
+            closeFolderMenu();
+            beginFolderReorder();
+          }}
+          onClose={closeFolderMenu}
+        />
+      )}
+
+      {/* Albums section menu: same actions, own order and pins. */}
+      {albumMenu && albumMenuEntry && (
+        <SectionCardMenu
+          menuRef={albumMenuRef}
+          position={albumMenu}
+          name={albumMenuEntry.name}
+          pinned={isAlbumPinned(albumMenuEntry.id)}
+          onCopy={
+            folderItemOfEntry(albumMenuEntry)
+              ? () => {
+                  const target = folderItemOfEntry(albumMenuEntry);
+                  if (!target) return;
+                  closeAlbumMenu();
+                  setFolderSheetFor({ ...target, name: albumMenuEntry.name });
+                }
+              : undefined
+          }
+          onPin={() => {
+            const wasPinned = isAlbumPinned(albumMenuEntry.id);
+            toggleAlbumPin(albumMenuEntry.id);
+            setLibraryNotice(wasPinned ? "Unpinned" : "Pinned to top");
+          }}
+          onReorder={() => {
+            closeAlbumMenu();
+            beginAlbumReorder();
+          }}
+          onClose={closeAlbumMenu}
+        />
+      )}
+
+      </MenuPortal>
 
       <AddArtistModal
         open={addArtistOpen}
@@ -3163,9 +3608,19 @@ export default function Home() {
         }
         busy={folderBusy}
         onClose={() => setFolderSheetFor(null)}
-        onMove={(folderId) => void handleMoveToFolder(folderId)}
+        onMove={(folderId) => void handleCopyToFolder(folderId)}
         onCreate={(name) => void handleCreateFolder(name)}
         onRemove={() => void handleRemoveFromFolder()}
+      />
+
+      <ConfirmDialog
+        open={folderToDelete !== null}
+        title={`Delete “${folderToDelete?.name ?? "folder"}”?`}
+        message="The playlists and albums inside stay in your Library. Only the folder is removed."
+        confirmLabel="Delete folder"
+        busy={folderBusy}
+        onConfirm={() => void confirmDeleteFolder()}
+        onClose={() => setFolderToDelete(null)}
       />
 
       {libraryNotice && (

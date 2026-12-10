@@ -33,9 +33,14 @@ export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className
       const stored = localStorage.getItem("shubhu_playlists") || localStorage.getItem("playlists") || "[]";
       const playlists: Playlist[] = JSON.parse(stored);
       const found = playlists.find((p) => p.id === playlistId);
-      return found?.tracks?.length ?? playlist.tracks?.length ?? playlist.trackCount ?? 0;
+      // Prefer the stored trackCount from the API, then fall back to tracks length
+      if (found?.trackCount !== undefined && found.trackCount > 0) return found.trackCount;
+      const foundTracksLength = found?.tracks?.length ?? 0;
+      if (foundTracksLength > 0) return foundTracksLength;
+      if (playlist.trackCount !== undefined && playlist.trackCount > 0) return playlist.trackCount;
+      return playlist.tracks?.length ?? 0;
     } catch {
-      return playlist.tracks?.length ?? playlist.trackCount ?? 0;
+      return playlist.tracks?.length ?? 0;
     }
   };
 

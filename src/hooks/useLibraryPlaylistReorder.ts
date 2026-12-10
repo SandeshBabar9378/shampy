@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 const ORDER_KEY = "shubhu_library_playlist_order_v1";
 const PINS_KEY = "shubhu_library_playlist_pins_v1";
 const MOBILE_QUERY = "(max-width: 599.98px)";
 const MENU_WIDTH = 216;
-const MENU_HEIGHT = 312;
+const MENU_HEIGHT = 400;
 /** Long-press menu on phones only offers Pin + Reorder. */
 const COMPACT_MENU_HEIGHT = 108;
 
@@ -35,8 +35,12 @@ export function useLibraryPlaylistReorder<T extends { id: string }>(
   items: T[],
   gridRef: RefObject<HTMLDivElement | null>,
   fixedIds: readonly string[] = [],
-  options: { onCardLongPress?: (id: string) => void } = {},
+  options: { onCardLongPress?: (id: string) => void; scope?: string } = {},
 ) {
+  // A scope gives a folder its own order and pins, so a pin inside one folder
+  // (or in the Library) never leaks into another list.
+  const orderKey = options.scope ? `${ORDER_KEY}:${options.scope}` : ORDER_KEY;
+  const pinsKey = options.scope ? `${PINS_KEY}:${options.scope}` : PINS_KEY;
   const [order, setOrder] = useState<string[]>([]);
   const [pins, setPins] = useState<string[]>([]);
   const [reorderMode, setReorderMode] = useState(false);
@@ -60,14 +64,14 @@ export function useLibraryPlaylistReorder<T extends { id: string }>(
   useEffect(() => {
     queueMicrotask(() => {
       try {
-        const rawOrder = localStorage.getItem(ORDER_KEY);
+        const rawOrder = localStorage.getItem(orderKey);
         if (rawOrder) {
           const parsed = JSON.parse(rawOrder);
           if (Array.isArray(parsed)) {
             setOrder(parsed.filter((id): id is string => typeof id === "string"));
           }
         }
-        const rawPins = localStorage.getItem(PINS_KEY);
+        const rawPins = localStorage.getItem(pinsKey);
         if (rawPins) {
           const parsed = JSON.parse(rawPins);
           if (Array.isArray(parsed)) {
@@ -78,21 +82,21 @@ export function useLibraryPlaylistReorder<T extends { id: string }>(
         /* corrupted storage: keep the default order */
       }
     });
-  }, []);
+  }, [orderKey, pinsKey]);
 
   const persistOrder = useCallback((ids: string[]) => {
     setOrder(ids);
     try {
-      localStorage.setItem(ORDER_KEY, JSON.stringify(ids));
+      localStorage.setItem(orderKey, JSON.stringify(ids));
     } catch {}
-  }, []);
+  }, [orderKey]);
 
   const persistPins = useCallback((ids: string[]) => {
     setPins(ids);
     try {
-      localStorage.setItem(PINS_KEY, JSON.stringify(ids));
+      localStorage.setItem(pinsKey, JSON.stringify(ids));
     } catch {}
-  }, []);
+  }, [pinsKey]);
 
   const openMenuAt = useCallback(
     (x: number, y: number, playlistId: string, compact = false) => {
@@ -205,7 +209,9 @@ export function useLibraryPlaylistReorder<T extends { id: string }>(
       Boolean(id) && (fixedIds.includes(id as string) || pins.includes(id as string));
 
     const anyCardAt = (target: EventTarget | null): HTMLElement | null => {
-      const el = target as HTMLElement | null;
+      // A pointer event can target the document (keyboard or synthetic
+      // events), so only real elements are searched for a card.
+      const el = target instanceof Element ? target : null;
       const root = grid.current;
       if (!el || !root) return null;
       const card = el.closest<HTMLElement>("[data-library-playlist-id]");
@@ -240,7 +246,9 @@ export function useLibraryPlaylistReorder<T extends { id: string }>(
       placeholder.className = `${card.className} library-drag-placeholder`;
       placeholder.style.width = `${rect.width}px`;
       placeholder.style.height = `${rect.height}px`;
-      placeholder.innerHTML = card.innerHTML;
+      // Empty dashed slot: copying the card's content made it look like the
+      // card existed twice while it was being dragged.
+      placeholder.style.background = "rgba(167,139,250,0.08)";
       placeholder.style.outline = "2px dashed rgba(167,139,250,0.55)";
       placeholder.style.outlineOffset = "-2px";
       placeholder.style.opacity = "0.35";
@@ -490,6 +498,17 @@ export function useLibraryPlaylistReorder<T extends { id: string }>(
     document.addEventListener("touchmove", onTouchMove, { passive: false });
     return () => document.removeEventListener("touchmove", onTouchMove);
   }, []);
+
+  // Fit the menu inside the viewport: measure it after it opens and move it up
+  // or left when the whole list would be cut off at the screen edge.
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!menu || !el) return;
+    const rect = el.getBoundingClientRect();
+    const y = Math.max(8, Math.min(menu.y, window.innerHeight - rect.height - 8));
+    const x = Math.max(8, Math.min(menu.x, window.innerWidth - rect.width - 8));
+    if (x !== menu.x || y !== menu.y) setMenu({ ...menu, x, y });
+  }, [menu]);
 
   // Close the menu on outside press / Escape / scroll.
   useEffect(() => {

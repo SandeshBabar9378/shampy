@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/context/ThemeContext";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { InstallPrompt } from "@/components/InstallPrompt";
 import { SettingsToast } from "@/components/SettingsToast";
+import { ReloadSparkle } from "@/components/ReloadSparkle";
 import {
   DEFAULT_THEME,
   THEME_IDS,
@@ -218,6 +219,7 @@ export default function RootLayout({
           }}
         />
         <ThemeProvider>
+          <ReloadSparkle />
           <PlayerProvider>{children}</PlayerProvider>
           <ServiceWorkerRegister />
           <InstallPrompt />

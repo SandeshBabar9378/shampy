@@ -1,0 +1,3 @@
+src/components/PlaylistCard.tsx(38,11): error TS18048: 'found.tracks.length' is possibly 'undefined'.
+src/components/PlaylistCard.tsx(38,45): error TS18048: 'found' is possibly 'undefined'.
+src/components/PlaylistCard.tsx(38,45): error TS18048: 'found.tracks' is possibly 'undefined'.

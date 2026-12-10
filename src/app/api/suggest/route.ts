@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getYouTubeArtworkUrl, getDefaultArtworkFallbackUrl } from "@/lib/artwork";
+import { rethrowPrerenderSignal } from "@/lib/auth";
 
 /**
  * Realtime search suggestions.
@@ -367,8 +368,10 @@ function mixSongsArtistsPlaylists(
 }
 
 export async function GET(req: NextRequest) {
+  // Read request data before the try block so the prerender bail-out signal
+  // is not swallowed and logged as a route error.
+  const { searchParams } = new URL(req.url);
   try {
-    const { searchParams } = new URL(req.url);
     const q = (searchParams.get("q") || "").trim();
     if (!q) return NextResponse.json({ items: [] });
 
@@ -402,6 +405,7 @@ export async function GET(req: NextRequest) {
     writeCache(cacheKey, items);
     return NextResponse.json({ items });
   } catch (error) {
+    rethrowPrerenderSignal(error);
     console.error("API /suggest error:", error);
     return NextResponse.json({ items: [] });
   }

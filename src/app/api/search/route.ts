@@ -472,6 +472,55 @@ function parseAlbumItem(value: unknown): FormattedAlbum | null {
   };
 }
 
+/** Lower-case, punctuation-free text, so "Insaan?" and "insaan" compare equal. */
+function normalizeText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N} ]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Album relevance: an exact title beats a title prefix, which beats a word
+ * match, which beats a loose substring. Albums by an artist that also sang in
+ * the song results get a boost, so "tadipaar" puts MC Stan's album first.
+ */
+function albumScore(query: string, album: FormattedAlbum, songArtists: Set<string>): number {
+  const q = normalizeText(query);
+  if (!q) return 0;
+  const title = normalizeText(album.title);
+  const artist = normalizeText(album.artist);
+  let score = 0;
+
+  if (title === q) score += 100;
+  else if (title.startsWith(q)) score += 60;
+  else if (new RegExp(`(^| )${escapeRegExp(q)}($| )`).test(title)) score += 45;
+  else if (title.includes(q)) score += 20;
+
+  if (artist === q) score += 40;
+  else if (artist.includes(q)) score += 15;
+  if (artist && songArtists.has(artist)) score += 30;
+
+  return score;
+}
+
+/** Best match first; equal scores keep YouTube's own order. */
+function rankAlbums(
+  albums: FormattedAlbum[],
+  query: string,
+  songArtists: Set<string>,
+): FormattedAlbum[] {
+  return albums
+    .map((album, index) => ({ album, index, score: albumScore(query, album, songArtists) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map((entry) => entry.album);
+}
+
 function browseItemsOf(sections: unknown[]): unknown[] {
   const items: unknown[] = [];
 
@@ -666,7 +715,16 @@ export async function GET(req: NextRequest) {
       playlists.push(p);
     }
     const artists = artistData ? parseBrowseList(artistData, parseArtistItem, entityLimit) : [];
-    const albums = albumData ? parseBrowseList(albumData, parseAlbumItem, entityLimit) : [];
+    // The song results tell us who the query is really about; those artists'
+    // albums must come first, not whichever album YouTube happened to list.
+    const songArtists = new Set(
+      deduplicated.slice(0, 10).map((track) => normalizeText(track.artist)).filter(Boolean),
+    );
+    const albums = rankAlbums(
+      albumData ? parseBrowseList(albumData, parseAlbumItem, entityLimit) : [],
+      q,
+      songArtists,
+    );
     const topResult = unfilteredData ? topResultOf(unfilteredData) : null;
     const artistPages = await loadArtistPages(q);
 
