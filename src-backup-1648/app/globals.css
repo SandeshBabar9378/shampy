@@ -1,0 +1,1582 @@
+@import "tailwindcss";
+
+:root {
+  --background: #000000;
+  --foreground: #ffffff;
+}
+
+body {
+  background-color: #000000;
+  color: #ffffff;
+  overflow: hidden;
+  user-select: none;
+}
+
+<<<<<<< Updated upstream
+/* Custom Spotify style scrollbar */
+=======
+/* Serif display font class */
+.font-display {
+  font-family: var(--font-fraunces), ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  font-optical-sizing: auto;
+  font-variation-settings: "SOFT" 30, "WONK" 1;
+  letter-spacing: -0.02em;
+}
+
+/* Subtle backdrop radial glow */
+.shubhu-radial-bg {
+  background:
+    radial-gradient(
+      circle at 50% 10%,
+      color-mix(in oklab, var(--theme-accent) 9%, transparent) 0%,
+      transparent 70%
+    ),
+    var(--background);
+}
+
+/* One layout line that the shell and the checker can both read. The app's own
+   columns (sidebar, content, right panel) set the available width; this class
+   only marks the shared content edge without changing that layout. */
+.wrap {
+  width: 100%;
+  margin-inline: auto;
+}
+
+/* Scroll views must clear the fixed phone chrome, including the home bar.
+   Desktop keeps the original player-only reserve. */
+.app-scroll-pad {
+  padding-bottom: calc(var(--player-height) + 24px);
+}
+
+@media (max-width: 639px) {
+  .app-scroll-pad {
+    padding-bottom: calc(var(--mobile-chrome-height) + 22px);
+  }
+}
+
+/* ── Shared themed surfaces ───────────────────────────────────────────────
+   Components use these classes instead of local hex values so switching
+   data-theme repaints every surface from the same palette. */
+.shubhu-card-surface {
+  background-color: var(--theme-card);
+  border-color: var(--theme-card-border);
+}
+
+.shubhu-art-placeholder {
+  background-color: var(--theme-art-placeholder);
+  border-color: var(--theme-border);
+}
+
+.shubhu-menu-surface {
+  background-color: var(--theme-menu-bg);
+  border-color: var(--theme-border);
+  color: var(--color-white);
+}
+
+.shubhu-bottom-nav {
+  background-color: var(--theme-nav-bg);
+  border-color: var(--theme-border);
+}
+
+/* The legacy bar is shorter than the floating glow pill, so scope the reserved
+   chrome height to keep the mini player and page padding sitting above it.
+   Only applies while the Old Home layout is selected. */
+@media (max-width: 639px) {
+  html[data-home-mode="old"] {
+    --mobile-bottom-nav-height: 80px;
+  }
+}
+
+.shubhu-mini-player {
+  background-color: var(--theme-mini-player-bg);
+  border-color: var(--theme-card-border);
+}
+
+/* ── Phone Home (portrait) ────────────────────────────────────────────────
+   The phone screen has its own deep lilac ground, a centred cover carousel
+   and the floating glow nav. Desktop never reads these rules. */
+.shubhu-mobile-home {
+  min-height: 100%;
+  background: var(--mobile-home-bg);
+}
+
+/* The new phone Home paints its own themed gradient. Extend that surface over
+   the scroll padding and cancel it with a negative margin, so the very bottom
+   of the scroll is one continuous surface instead of a colour seam plus an
+   empty strip under the last shelf. */
+@media (max-width: 639px) {
+  .shubhu-mobile-home-tail {
+    margin-bottom: calc(-1 * (var(--mobile-chrome-height) + 22px));
+    padding-bottom: calc(var(--mobile-chrome-height) + 22px);
+  }
+}
+
+.shubhu-feature-scroller {
+  padding-left: calc(50% - 32vw);
+  padding-right: calc(50% - 32vw);
+  scroll-padding-inline: calc(50% - 32vw);
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.shubhu-feature-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.shubhu-feature-card {
+  background: var(--mobile-surface);
+  border: 1px solid var(--mobile-surface-border);
+  transform: scale(0.92);
+  transform-origin: center;
+  /* A quiet resting halo means the active glow eases in instead of appearing
+     as a hard violet blob the moment a card is tapped. */
+  box-shadow:
+    0 12px 30px -18px rgba(var(--theme-glow-rgb), 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition:
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 320ms ease,
+    filter 320ms ease,
+    box-shadow 380ms ease;
+}
+.shubhu-feature-card[aria-current="true"] {
+  transform: scale(1.035);
+  border-color: rgba(var(--theme-accent-rgb), 0.38);
+  box-shadow:
+    0 20px 44px -20px rgba(var(--theme-glow-rgb), 0.52),
+    0 0 0 1px rgba(var(--theme-accent-rgb), 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.shubhu-mix-card {
+  background: var(--mobile-mix-bg);
+  border: 1px solid var(--mobile-surface-border);
+  box-shadow:
+    0 16px 34px -22px rgba(var(--mp-shadow-rgb), 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+/* Phone navigation: a floating glass pill whose highlight slides behind the
+   active tab. The shared chrome height variable above keeps the mini player
+   and page padding in sync with this bar. */
+.shubhu-glow-dock {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  height: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  pointer-events: none;
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+.shubhu-glow-navbar {
+  pointer-events: auto;
+  position: relative;
+  width: min(390px, calc(100vw - 28px));
+  height: 72px;
+  border-radius: 28px;
+  background: var(--mobile-nav-bg);
+  border: 1px solid var(--mobile-nav-border);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* One third of the pill, translated by whole tab widths. */
+.shubhu-glow-slider {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(100% / 3);
+  height: 100%;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Soft purple aura behind the active tab. */
+.shubhu-glow-slider::before {
+  content: "";
+  position: absolute;
+  inset: 6px 12px;
+  border-radius: 22px;
+  background: radial-gradient(
+    ellipse at 50% 35%,
+    rgba(var(--theme-accent-rgb), 0.22) 0%,
+    rgba(var(--theme-glow-rgb), 0.09) 55%,
+    transparent 100%
+  );
+}
+
+/* Top accent line travels with the pill. */
+.shubhu-glow-slider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 3px;
+  border-radius: 0 0 6px 6px;
+  background: var(--theme-accent-strong);
+  box-shadow:
+    0 0 9px rgba(var(--theme-accent-rgb), 0.65),
+    0 3px 14px rgba(var(--theme-glow-rgb), 0.45);
+}
+
+.shubhu-glow-items {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  height: 100%;
+}
+
+.shubhu-glow-item {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--color-neutral-400);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    color 0.3s ease,
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-glow-item svg {
+  width: 21px;
+  height: 21px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  transition: all 0.35s ease;
+}
+
+.shubhu-glow-item span {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.25px;
+  transition: all 0.3s ease;
+}
+
+.shubhu-glow-item:focus-visible {
+  outline: 2px solid var(--theme-accent-strong);
+  outline-offset: -4px;
+  border-radius: 20px;
+}
+
+.shubhu-glow-item.active {
+  color: var(--color-white);
+  transform: translateY(-2px);
+}
+
+.shubhu-glow-item.active svg {
+  stroke: var(--theme-accent);
+  filter: drop-shadow(0 0 7px rgba(var(--theme-accent-rgb), 0.55));
+}
+
+/* Home stays an outline like the other tabs: the filled, glowing glyph read
+   as a heavy coloured blob when the Home tab was active. */
+.shubhu-glow-item.active[data-index="0"] svg {
+  fill: none;
+  filter: none;
+}
+
+.shubhu-glow-item.active span {
+  color: var(--theme-accent-strong);
+  font-weight: 600;
+  text-shadow: 0 0 8px rgba(var(--theme-accent-rgb), 0.35);
+}
+
+@media (min-width: 640px) {
+  .shubhu-glow-dock {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-glow-slider,
+  .shubhu-glow-item,
+  .shubhu-glow-item svg,
+  .shubhu-glow-item span {
+    transition: none;
+  }
+
+  .shubhu-glow-item.active {
+    transform: none;
+  }
+}
+
+.shubhu-mobile-mini-dock {
+  bottom: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom) + 6px);
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+/* Song options sheet. It lives in <body>, above the phone chrome, so the
+   mini player and bottom nav can never cover the last action. */
+.shubhu-track-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(0, 0, 0, 0.66);
+  animation: shubhu-track-sheet-fade 160ms ease-out;
+}
+
+.shubhu-track-sheet {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  max-height: min(86dvh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 1.25rem 1.25rem 0 0;
+  padding: 0.5rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
+  background: var(--color-neutral-900, #171717);
+  color: var(--color-neutral-50, #fff);
+  box-shadow: 0 -18px 50px rgba(0, 0, 0, 0.6);
+  animation: shubhu-track-sheet-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-track-sheet-handle {
+  flex: none;
+  width: 40px;
+  height: 4px;
+  margin: 2px auto 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+@keyframes shubhu-track-sheet-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes shubhu-track-sheet-in {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-track-sheet-backdrop,
+  .shubhu-track-sheet {
+    animation: none;
+  }
+}
+
+/* While a phone keyboard or a song options sheet is covering the lower
+   viewport, park the fixed chrome at the bottom instead of letting it climb
+   over the input or sit under the sheet. */
+@media (max-width: 639px) {
+  html[data-shubhu-keyboard="open"] .shubhu-glow-dock,
+  html[data-shubhu-keyboard="open"] .shubhu-mobile-mini-dock,
+  html[data-shubhu-sheet="open"] .shubhu-glow-dock,
+  html[data-shubhu-sheet="open"] .shubhu-mobile-mini-dock {
+    opacity: 0;
+    transform: translateY(120%);
+    pointer-events: none;
+  }
+}
+
+@media (min-width: 768px) {
+  .shubhu-track-sheet-backdrop {
+    display: none;
+  }
+}
+
+.shubhu-mobile-mini-bar {
+  background: var(--mobile-mini-bg);
+  border: 1px solid var(--mobile-mini-border);
+  box-shadow:
+    0 18px 44px -16px rgba(var(--mp-shadow-rgb), 0.82),
+    0 0 34px rgba(var(--theme-glow-rgb), 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.shubhu-app-header {
+  background-color: var(--theme-header-bg);
+  background-image: linear-gradient(
+    90deg,
+    rgba(var(--theme-glow-rgb), 0.08) 0%,
+    transparent 42%,
+    rgba(var(--theme-secondary-rgb), 0.06) 100%
+  );
+  border-bottom-color: var(--theme-border);
+  box-shadow: inset 0 -1px 0 rgba(var(--theme-edge-rgb), 0.08);
+}
+
+.shubhu-text-muted {
+  color: var(--theme-lavender);
+}
+
+.shubhu-icon-accent {
+  color: var(--theme-icon);
+}
+
+.shubhu-mix-gradient-1 { background-image: var(--mix-gradient-1); }
+.shubhu-mix-gradient-2 { background-image: var(--mix-gradient-2); }
+.shubhu-mix-gradient-3 { background-image: var(--mix-gradient-3); }
+.shubhu-mix-gradient-4 { background-image: var(--mix-gradient-4); }
+.shubhu-mix-gradient-5 { background-image: var(--mix-gradient-5); }
+.shubhu-mix-gradient-6 { background-image: var(--mix-gradient-6); }
+.shubhu-mix-gradient-7 { background-image: var(--mix-gradient-7); }
+
+.shubhu-placeholder-gradient-1 { background-image: var(--placeholder-gradient-1); }
+.shubhu-placeholder-gradient-2 { background-image: var(--placeholder-gradient-2); }
+.shubhu-placeholder-gradient-3 { background-image: var(--placeholder-gradient-3); }
+.shubhu-placeholder-gradient-4 { background-image: var(--placeholder-gradient-4); }
+
+.shubhu-home-gradient {
+  background-image: var(--home-gradient);
+}
+
+/* ── Premium atmospheric themes ──────────────────────────────────────────
+   These rules are scoped to the two replacement themes only, so Graphite
+   Ivory keeps its exact original palette and surface treatment. Scoped only. */
+[data-theme="aurora"] .shubhu-radial-bg,
+[data-theme="ocean"] .shubhu-radial-bg {
+  background-color: var(--background);
+  background-image: var(--theme-atmosphere);
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+[data-theme="aurora"] [data-theme-region="app"]:not(.shubhu-radial-bg) > div.flex-1,
+[data-theme="ocean"] [data-theme-region="app"]:not(.shubhu-radial-bg) > div.flex-1,
+[data-theme="aurora"] [data-theme-region="app"] > main.flex-1,
+[data-theme="ocean"] [data-theme-region="app"] > main.flex-1 {
+  background-color: transparent;
+  background-image: var(--theme-atmosphere);
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+[data-theme="aurora"] [data-theme-region="sidebar"],
+[data-theme="ocean"] [data-theme-region="sidebar"],
+[data-theme="aurora"] aside.bg-neutral-950\/80,
+[data-theme="ocean"] aside.bg-neutral-950\/80,
+[data-theme="aurora"] nav.bg-neutral-950\/90,
+[data-theme="ocean"] nav.bg-neutral-950\/90 {
+  border-color: rgba(var(--theme-edge-rgb), 0.16);
+  background-image: linear-gradient(
+    155deg,
+    rgba(var(--theme-edge-rgb), 0.08) 0%,
+    transparent 34%,
+    rgba(var(--theme-glow-rgb), 0.05) 100%
+  );
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.42),
+    0 0 32px rgba(var(--theme-glow-rgb), 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+[data-theme="aurora"] header.bg-neutral-950\/80,
+[data-theme="ocean"] header.bg-neutral-950\/80 {
+  border-bottom-color: rgba(var(--theme-edge-rgb), 0.14);
+  background-image: linear-gradient(
+    90deg,
+    rgba(var(--theme-glow-rgb), 0.08) 0%,
+    transparent 42%,
+    rgba(var(--theme-secondary-rgb), 0.06) 100%
+  );
+  box-shadow: inset 0 -1px 0 rgba(var(--theme-edge-rgb), 0.08);
+}
+
+[data-theme="aurora"] input.bg-neutral-900\/70,
+[data-theme="ocean"] input.bg-neutral-900\/70 {
+  border-color: rgba(var(--theme-edge-rgb), 0.14);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.28),
+    0 0 0 1px rgba(var(--theme-glow-rgb), 0.04);
+}
+
+[data-theme="aurora"] input:focus,
+[data-theme="ocean"] input:focus {
+  box-shadow:
+    0 0 0 3px rgba(var(--theme-accent-rgb), 0.09),
+    0 0 20px rgba(var(--theme-glow-rgb), 0.12);
+}
+
+/* Artist page editor: keep the search focus ring inside its pick block, so the
+   glow never spills over the block border or a chip. */
+[data-theme] input.artist-editor-input:focus,
+[data-theme] input.artist-editor-input:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--theme-accent);
+}
+
+/* ── Search header sizing/contrast ────────────────────────────────────────
+   Desktop uses a generous but capped width; `min(100%, …)` lets it shrink
+   before it can push into the profile controls. Mobile keeps its own compact
+   sizing and is deliberately unaffected by the desktop width. */
+.shubhu-desktop-search {
+  width: min(100%, 480px);
+  max-width: 100%;
+}
+
+@media (min-width: 1024px) {
+  .shubhu-desktop-search {
+    width: min(100%, 500px);
+  }
+}
+
+@media (min-width: 1280px) {
+  .shubhu-desktop-search {
+    width: min(100%, 540px);
+  }
+}
+
+.shubhu-mobile-search-input {
+  appearance: none;
+  color: var(--color-white);
+  background: color-mix(in oklab, var(--color-neutral-950) 88%, var(--color-neutral-900));
+  border: 1px solid color-mix(in oklab, var(--color-white) 18%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--color-white) 8%, transparent),
+    0 6px 18px rgba(0, 0, 0, 0.22);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.shubhu-mobile-search-input::placeholder {
+  color: var(--color-neutral-400);
+  opacity: 0.95;
+}
+
+.shubhu-mobile-search-input:focus {
+  border-color: color-mix(in oklab, var(--theme-accent) 60%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--theme-accent) 16%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--color-white) 10%, transparent),
+    0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+.shubhu-mobile-search-submit {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  color: var(--color-white);
+  background: color-mix(in oklab, var(--color-neutral-950) 82%, transparent);
+  border: 1px solid color-mix(in oklab, var(--color-white) 20%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--color-white) 10%, transparent),
+    0 6px 18px rgba(0, 0, 0, 0.22);
+  transition: transform 120ms ease, border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.shubhu-mobile-search-submit svg {
+  fill: none;
+  stroke: currentColor;
+}
+
+.shubhu-mobile-search-submit:hover {
+  border-color: color-mix(in oklab, var(--theme-accent) 55%, transparent);
+  background: color-mix(in oklab, var(--color-neutral-900) 90%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--theme-accent) 12%, transparent),
+    0 8px 22px rgba(0, 0, 0, 0.26);
+}
+
+.shubhu-mobile-search-submit:active {
+  transform: scale(0.94);
+  background: color-mix(in oklab, var(--theme-accent) 18%, var(--color-neutral-950));
+}
+
+[data-theme="aurora"] .bg-neutral-900\/50,
+[data-theme="ocean"] .bg-neutral-900\/50,
+[data-theme="aurora"] .bg-neutral-900\/40,
+[data-theme="ocean"] .bg-neutral-900\/40,
+[data-theme="aurora"] .bg-neutral-900\/60,
+[data-theme="ocean"] .bg-neutral-900\/60,
+[data-theme="aurora"] .bg-neutral-950\/40,
+[data-theme="ocean"] .bg-neutral-950\/40,
+[data-theme="aurora"] .bg-neutral-950\/60,
+[data-theme="ocean"] .bg-neutral-950\/60,
+[data-theme="aurora"] .bg-neutral-950\/75,
+[data-theme="ocean"] .bg-neutral-950\/75 {
+  border-color: rgba(var(--theme-edge-rgb), 0.11);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+[data-theme="aurora"] .hover\:bg-neutral-800\/80:hover,
+[data-theme="ocean"] .hover\:bg-neutral-800\/80:hover,
+[data-theme="aurora"] .hover\:bg-neutral-800\/70:hover,
+[data-theme="ocean"] .hover\:bg-neutral-800\/70:hover,
+[data-theme="aurora"] .hover\:bg-neutral-800\/60:hover,
+[data-theme="ocean"] .hover\:bg-neutral-800\/60:hover {
+  border-color: rgba(var(--theme-edge-rgb), 0.24);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.3),
+    0 0 22px rgba(var(--theme-glow-rgb), 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="aurora"] .bg-emerald-500,
+[data-theme="ocean"] .bg-emerald-500 {
+  box-shadow:
+    0 10px 26px rgba(var(--theme-accent-rgb), 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+[data-theme="aurora"] .bg-emerald-500:hover,
+[data-theme="ocean"] .bg-emerald-500:hover {
+  box-shadow:
+    0 0 0 1px rgba(var(--theme-edge-rgb), 0.35),
+    0 14px 34px rgba(var(--theme-accent-rgb), 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+[data-theme="aurora"] .bg-emerald-500\/15,
+[data-theme="ocean"] .bg-emerald-500\/15 {
+  box-shadow: inset 0 0 18px rgba(var(--theme-accent-rgb), 0.08);
+}
+
+[data-theme="aurora"] [aria-pressed="true"]:not(.shubhu-like-btn):not(.shubhu-icon-toggle),
+[data-theme="ocean"] [aria-pressed="true"]:not(.shubhu-like-btn):not(.shubhu-icon-toggle),
+[data-theme="aurora"] [aria-selected="true"],
+[data-theme="ocean"] [aria-selected="true"],
+[data-theme="aurora"] [data-state="active"],
+[data-theme="ocean"] [data-state="active"] {
+  box-shadow:
+    0 0 0 1px rgba(var(--theme-edge-rgb), 0.18),
+    0 10px 30px rgba(var(--theme-glow-rgb), 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Bare icon toggles must not inherit the generic pressed-state glow: with no
+   surface or border radius it paints as a hard square around the glyph. The
+   like button's burst lives in .shubhu-heart, and the player-bar shuffle /
+   repeat use their own colour + dot, so their active state stays readable. */
+[data-theme="aurora"] .shubhu-like-btn,
+[data-theme="ocean"] .shubhu-like-btn,
+[data-theme="aurora"] .shubhu-icon-toggle,
+[data-theme="ocean"] .shubhu-icon-toggle {
+  box-shadow: none;
+}
+
+[data-theme="aurora"] .border-emerald-500\/60,
+[data-theme="ocean"] .border-emerald-500\/60 {
+  box-shadow:
+    0 12px 32px rgba(var(--theme-glow-rgb), 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="aurora"] footer,
+[data-theme="ocean"] footer {
+  box-shadow:
+    0 20px 55px rgba(0, 0, 0, 0.42),
+    0 0 26px rgba(var(--theme-glow-rgb), 0.1),
+    inset 0 1px 0 rgba(var(--theme-edge-rgb), 0.14);
+}
+
+[data-theme="aurora"] input[type="range"],
+[data-theme="ocean"] input[type="range"] {
+  filter: drop-shadow(0 0 5px rgba(var(--theme-glow-rgb), 0.22));
+}
+
+[data-theme="aurora"] *,
+[data-theme="ocean"] * {
+  scrollbar-color: rgba(var(--theme-edge-rgb), 0.28) transparent;
+}
+
+[data-theme="aurora"] ::-webkit-scrollbar-thumb,
+[data-theme="ocean"] ::-webkit-scrollbar-thumb {
+  background: rgba(var(--theme-edge-rgb), 0.28);
+  box-shadow: 0 0 8px rgba(var(--theme-glow-rgb), 0.12);
+}
+
+[data-theme="aurora"] ::-webkit-scrollbar-thumb:hover,
+[data-theme="ocean"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(var(--theme-edge-rgb), 0.42);
+}
+
+/* ── Shelf and card finish ────────────────────────────────────────────────
+   A single sheen on every media card keeps the shelves from reading as flat
+   grey boxes, and the hairline separators in track lists stay visible on the
+   deep purple ground. */
+[data-theme="aurora"] :where(.bg-neutral-900\/50, .bg-neutral-900\/40, .bg-neutral-950\/40),
+[data-theme="ocean"] :where(.bg-neutral-900\/50, .bg-neutral-900\/40, .bg-neutral-950\/40) {
+  background-image: linear-gradient(165deg, rgba(255, 255, 255, 0.045) 0%, transparent 46%);
+}
+
+[data-theme="aurora"] :where(.divide-neutral-900, .divide-neutral-800) > :not([hidden]) ~ :not([hidden]),
+[data-theme="ocean"] :where(.divide-neutral-900, .divide-neutral-800) > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+/* Text selection picks up the active theme tint. */
+::selection {
+  background: color-mix(in oklab, var(--theme-accent) 32%, transparent);
+  color: var(--color-white);
+}
+
+/* Glass panel floating style */
+.floating-panel {
+  background: color-mix(in oklab, var(--color-neutral-950) 78%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in oklab, var(--color-white) 8%, transparent);
+}
+
+/* Custom scrollbar */
+>>>>>>> Stashed changes
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+/* Hide scrollbar for category pills */
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* scrollbar-hide — used by recently-played horizontal scroll etc. */
+.scrollbar-hide {
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+/* Playlist gradient overlay */
+.playlist-gradient {
+  background: linear-gradient(transparent 0%, var(--background) 100%);
+}
+
+/* Range input styling */
+input[type="range"] {
+  height: 4px;
+  accent-color: #ffffff;
+  cursor: pointer;
+}
+
+input[type="range"]:hover {
+  accent-color: #10b981;
+}
+
+/* Safe-area bottom padding for mobile notch devices */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Always-visible vertical scrollbar for the phone lyrics card */
+.lyrics-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.lyrics-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.lyrics-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+}
+.lyrics-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.35);
+  border-radius: 3px;
+}
+<<<<<<< Updated upstream
+=======
+
+/* Full-screen Now Playing: vinyl rotation + background fade */
+@keyframes shubhu-vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.shubhu-vinyl {
+  animation: shubhu-vinyl-spin 12s linear infinite;
+  will-change: transform;
+}
+
+@keyframes shubhu-bg-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.shubhu-bg-fade {
+  animation: shubhu-bg-fade 600ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-vinyl {
+    animation: none;
+  }
+  .shubhu-bg-fade {
+    animation: none;
+  }
+}
+
+/* Home "Top songs right now" 3D carousel.
+   The stage carries its own inner padding and edge mask so the outermost
+   visible cards fade out inside the frame instead of being sliced by it. */
+.shubhu-carousel-stage {
+  padding-inline: var(--carousel-stage-pad-x, 24px);
+  overflow: hidden;
+}
+
+.home-carousel-fade {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0,
+    #000 var(--carousel-fade-edge, 12%),
+    #000 calc(100% - var(--carousel-fade-edge, 12%)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0,
+    #000 var(--carousel-fade-edge, 12%),
+    #000 calc(100% - var(--carousel-fade-edge, 12%)),
+    transparent 100%
+  );
+}
+
+/* The featured card owns its height on desktop: a square card up to the
+   shared max width sits in a stage that is exactly as tall as the card, so
+   there is no empty square around it. Phone stays at the old 220px stage /
+   188px card. */
+.chart-hero-stage {
+  height: 220px;
+}
+
+@media (min-width: 640px) {
+  .chart-hero-stage {
+    height: auto;
+  }
+}
+
+/* Mobile coverflow keeps the same compact proportion as the approved mockup:
+   the stage just fits the cover plus a small amount of breathing room. */
+@media (max-width: 639px) {
+  .shubhu-carousel-stage {
+    --carousel-h: clamp(200px, 58vw, 270px);
+    height: var(--carousel-h);
+  }
+}
+
+/* App-like feel on touch devices and when installed as a PWA */
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+@media (display-mode: standalone) {
+  html,
+  body {
+    /* No pull-to-refresh / rubber-banding that would feel like a webpage. */
+    overscroll-behavior: none;
+  }
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  input,
+  textarea {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SHUBHU MOTION SYSTEM
+   Hand-tuned micro-interactions for the player chrome. Pure CSS + inline SVG,
+   so it costs zero JS dependencies and keeps working inside the offline PWA
+   shell. Every effect is short (520–900ms) and settles exactly on its resting
+   state — nothing loops forever and nothing fights the theme accent colour.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.shubhu-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+/* --- Focus: no square box after a mouse click ------------------------- */
+/* Chrome/Edge can leave a square focus outline sitting around an icon button
+   right after it is clicked, which reads as a stray "selected" box over the
+   artwork. Pointer focus is therefore silent everywhere; keyboard focus still
+   gets a visible ring, so the app stays usable without a mouse. */
+/* One keyboard-focus system for every interactive surface, not just the
+   desktop player controls. Pointer focus stays quiet; keyboard focus never
+   disappears, including on icon-only buttons and form fields. */
+:where(button, a, input, select, textarea, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 3px;
+}
+
+/* Row actions hide until hover for pointer users. Keyboard users must see the
+   same control the moment it takes focus, so reveal the whole action set on
+   :has(:focus-visible) instead of :focus-within: a mouse click also focuses a
+   button, and :focus-within would then leave that row's icons stuck visible
+   while another row is hovered. */
+.shubhu-row-in:has(:focus-visible) .shubhu-like-btn,
+.shubhu-row-in:has(:focus-visible) button[title="More options"],
+.shubhu-row-in:has(:focus-visible) .shubhu-row-action-hidden {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+.shubhu-row-in:has(:focus-visible) .shubhu-row-action-hidden {
+  display: block !important;
+}
+
+/* The playing row keeps its own green identity instead of looking like any
+   hovered row. Hover deepens the same tint, so the two states never collide. */
+.shubhu-row-playing {
+  background-image: linear-gradient(
+    90deg,
+    rgba(52, 211, 153, 0.16) 0%,
+    rgba(52, 211, 153, 0.05) 55%,
+    rgba(52, 211, 153, 0) 100%
+  );
+  border-color: rgba(52, 211, 153, 0.32) !important;
+  box-shadow:
+    inset 3px 0 0 0 #34d399,
+    0 0 22px -8px rgba(52, 211, 153, 0.5);
+}
+
+.shubhu-row-playing:hover {
+  background-image: linear-gradient(
+    90deg,
+    rgba(52, 211, 153, 0.24) 0%,
+    rgba(52, 211, 153, 0.08) 55%,
+    rgba(52, 211, 153, 0) 100%
+  );
+  border-color: rgba(52, 211, 153, 0.45) !important;
+}
+
+/* Remote cover art can be blocked or slow (offline phones, strict networks).
+   Give every YouTube thumbnail a real, local still underneath it so the frame
+   never collapses to a flat empty colour while the network is unavailable. */
+img[src*="hqdefault"],
+img[src*="mqdefault"],
+img[src*="maxresdefault"] {
+  background-image: url("/placeholder.svg");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+/* --- Shared one-shot glow ring ---------------------------------------- */
+@keyframes shubhu-glow-burst {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+
+.shubhu-glow-ring {
+  position: absolute;
+  inset: -5px;
+  border-radius: 9999px;
+  border: 1px solid currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.shubhu-icon-wrap[data-pulse] .shubhu-glow-ring {
+  animation: shubhu-glow-burst 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ═══ LIKE ═══════════════════════════════════════════════════════════════ */
+.shubhu-heart {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.shubhu-heart > svg {
+  overflow: visible;
+  transform-origin: 50% 55%;
+}
+
+@keyframes shubhu-heart-pop {
+  0% {
+    transform: scale(1);
+  }
+  18% {
+    transform: scale(0.74);
+  }
+  46% {
+    transform: scale(1.3);
+  }
+  70% {
+    transform: scale(0.93);
+  }
+  86% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.shubhu-heart[data-burst] > svg {
+  animation: shubhu-heart-pop 620ms cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+
+.shubhu-heart-burst {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+@keyframes shubhu-heart-particle {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateY(0) scale(0.2);
+  }
+  12% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateY(var(--d)) scale(0.45);
+  }
+}
+
+.shubhu-heart-burst i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--s);
+  height: var(--s);
+  margin-left: calc(var(--s) / -2);
+  margin-top: calc(var(--s) / -2);
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0;
+}
+
+.shubhu-heart[data-burst] .shubhu-heart-burst i {
+  animation: shubhu-heart-particle 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes shubhu-heart-ring {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.3);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+.shubhu-heart-ring {
+  position: absolute;
+  inset: -3px;
+  border-radius: 9999px;
+  border: 1.5px solid currentColor;
+  opacity: 0;
+}
+
+.shubhu-heart[data-burst] .shubhu-heart-ring {
+  animation: shubhu-heart-ring 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ═══ SHUFFLE ════════════════════════════════════════════════════════════ */
+/* The two crossing lanes riffle past each other — the gesture of a deck
+   being cut — instead of the whole glyph spinning. */
+@keyframes shubhu-shuffle-lift {
+  0% {
+    transform: translate(0, 0);
+  }
+  28% {
+    transform: translate(1.8px, -1.5px);
+  }
+  52% {
+    transform: translate(-1.2px, 1px);
+  }
+  76% {
+    transform: translate(0.6px, -0.5px);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes shubhu-shuffle-drop {
+  0% {
+    transform: translate(0, 0);
+  }
+  28% {
+    transform: translate(-1.8px, 1.5px);
+  }
+  52% {
+    transform: translate(1.2px, -1px);
+  }
+  76% {
+    transform: translate(-0.6px, 0.5px);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+.shubhu-icon-wrap[data-pulse] .shubhu-shuffle-lift {
+  animation: shubhu-shuffle-lift 620ms cubic-bezier(0.34, 1.4, 0.5, 1);
+}
+
+.shubhu-icon-wrap[data-pulse] .shubhu-shuffle-drop {
+  animation: shubhu-shuffle-drop 620ms cubic-bezier(0.34, 1.4, 0.5, 1);
+}
+
+.shubhu-shuffle-on {
+  filter: drop-shadow(0 0 5px currentColor);
+}
+
+/* ═══ LOOP / REPEAT ══════════════════════════════════════════════════════ */
+/* The glyph redraws itself once — the two arrows trace back in — instead of
+   sweeping a separate ring around the icon. The ring read as a stray circle
+   on mobile, where the control is only 20px wide. `pathLength="1"` on every
+   sub-path makes one dash rule draw all four strokes together. */
+.shubhu-repeat-glyph path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+.shubhu-icon-wrap[data-pulse] .shubhu-repeat-glyph path {
+  animation: shubhu-loop-draw 680ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes shubhu-loop-draw {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  62% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.shubhu-loop-on {
+  filter: drop-shadow(0 0 5px currentColor);
+}
+
+/* ═══ ADD TO PLAYLIST ════════════════════════════════════════════════════ */
+.shubhu-listplus {
+  transition:
+    opacity 280ms ease,
+    transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform-origin: 50% 50%;
+}
+
+.shubhu-listplus.is-added {
+  opacity: 0;
+  transform: scale(0.4) rotate(-90deg);
+}
+
+.shubhu-check {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    opacity 300ms ease,
+    transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform-origin: 50% 50%;
+}
+
+.shubhu-check.is-added {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.shubhu-check path {
+  stroke-dasharray: 26;
+  stroke-dashoffset: 26;
+  transition: stroke-dashoffset 460ms cubic-bezier(0.65, 0, 0.35, 1) 80ms;
+}
+
+.shubhu-check.is-added path {
+  stroke-dashoffset: 0;
+}
+
+@keyframes shubhu-plus-one {
+  0% {
+    opacity: 0;
+    transform: translate(2px, 6px) scale(0.7);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(4px, -2px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(9px, -15px) scale(0.95);
+  }
+}
+
+.shubhu-plus-one {
+  position: absolute;
+  right: -10px;
+  top: -9px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  animation: shubhu-plus-one 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ═══ PLAY / PAUSE ═══════════════════════════════════════════════════════ */
+.shubhu-playmorph {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.shubhu-playmorph > svg {
+  transition:
+    opacity 110ms ease-out,
+    transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* The outgoing glyph clears out first: if both faded at once, the triangle and
+   the two bars overlapped mid-swap and read as one cut, broken icon. */
+.shubhu-playmorph > svg[data-resting="hidden"] {
+  opacity: 0;
+  transform: scale(0.55) rotate(-40deg);
+  transition-delay: 0ms;
+}
+
+.shubhu-playmorph > svg[data-resting="shown"] {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+  transition-delay: 110ms;
+}
+
+/* ═══ REORDERABLE QUEUE ROWS ═════════════════════════════════════════════ */
+/* Rows keep their DOM slot during a drag and move with transforms, so the
+   list never re-flows under the finger. */
+.shubhu-reorder-row {
+  position: relative;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  will-change: transform;
+}
+
+.shubhu-reorder-row.is-dragging {
+  z-index: 30;
+  cursor: grabbing;
+  touch-action: none;
+  background-color: rgba(255, 255, 255, 0.07);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+/* Images must never start the browser's native drag when the row is dragged. */
+.shubhu-reorder-row img {
+  -webkit-user-drag: none;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* Starting a drag from the grip never scrolls the list underneath. */
+.shubhu-reorder-handle {
+  touch-action: none;
+  cursor: grab;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+
+/* ═══ LIST ROWS ══════════════════════════════════════════════════════════ */
+@keyframes shubhu-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    /* `none` (not translateY(0)) so the settled row never becomes a containing
+       block for the fixed-position bottom sheet it hosts on mobile. */
+    transform: none;
+  }
+}
+
+.shubhu-row-in {
+  animation: shubhu-row-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ═══ REDUCED MOTION ═════════════════════════════════════════════════════ */
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-icon-wrap[data-pulse] .shubhu-glow-ring,
+  .shubhu-icon-wrap[data-pulse] .shubhu-repeat-glyph path,
+  .shubhu-icon-wrap[data-pulse] .shubhu-shuffle-lift,
+  .shubhu-icon-wrap[data-pulse] .shubhu-shuffle-drop,
+  .shubhu-heart[data-burst] > svg,
+  .shubhu-heart[data-burst] .shubhu-heart-burst i,
+  .shubhu-heart[data-burst] .shubhu-heart-ring,
+  .shubhu-plus-one,
+  .shubhu-row-in {
+    animation: none;
+  }
+
+  .shubhu-heart-burst,
+  .shubhu-glow-ring,
+  .shubhu-plus-one {
+    display: none;
+  }
+
+  .shubhu-listplus,
+  .shubhu-check,
+  .shubhu-playmorph > svg {
+    transition-duration: 1ms;
+  }
+}
+
+/* --- NOW PLAYING FULLSCREEN OPEN / CLOSE -------------------------------- */
+/* Mini player se bade player me jaate waqt backdrop fade hota hai aur frame
+   neeche se halka sa lift hokar settle karta hai. */
+.shubhu-np-enter {
+  animation: shubhu-np-fade-in 260ms ease-out both;
+}
+
+.shubhu-np-exit {
+  animation: shubhu-np-fade-out 240ms ease-in both;
+  pointer-events: none;
+}
+
+.shubhu-np-enter .shubhu-np-frame {
+  animation: shubhu-np-frame-in 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.shubhu-np-exit .shubhu-np-frame {
+  animation: shubhu-np-frame-out 240ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@keyframes shubhu-np-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes shubhu-np-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes shubhu-np-frame-in {
+  from {
+    opacity: 0;
+    transform: translateY(28px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shubhu-np-frame-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(20px) scale(0.99);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-np-enter,
+  .shubhu-np-exit,
+  .shubhu-np-enter .shubhu-np-frame,
+  .shubhu-np-exit .shubhu-np-frame {
+    animation: none;
+  }
+}
+
+/* One global reduced-motion contract. Component-level whitelists used to miss
+   Tailwind animate-* classes; this covers the whole app while keeping opacity
+   feedback (which is not motion) intact. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ── Settings save toast ────────────────────────────────────────────────────
+   One slot, bottom-centre. Enters with a fade + slide-up, leaves with a short
+   fade. The tick mark pops a beat later so the eye lands on it. */
+@keyframes shubhu-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shubhu-toast-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
+
+@keyframes shubhu-toast-check {
+  0% {
+    transform: scale(0);
+  }
+  60% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes shubhu-check-pop {
+  0% {
+    transform: scale(0.9);
+  }
+  55% {
+    transform: scale(1.05);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.shubhu-settings-toast-in {
+  animation: shubhu-toast-in 220ms ease-out both;
+}
+
+.shubhu-settings-toast-out {
+  animation: shubhu-toast-out 200ms ease-in both;
+}
+
+.shubhu-settings-toast-check {
+  animation: shubhu-toast-check 300ms ease-out both;
+}
+
+.shubhu-check-pop {
+  animation: shubhu-check-pop 250ms ease-out both;
+}
+
+/* Artwork setting also trims the player cover on phones, so the layout matches
+   the lighter image request instead of upscaling a small thumbnail. */
+html[data-image-quality="data-saver"] .shubhu-mp-artworkStage {
+  max-width: 240px;
+  margin-inline: auto;
+}
+
+html[data-image-quality="high"] .shubhu-mp-artworkFrame {
+  max-width: 420px;
+  margin-inline: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-settings-toast-in,
+  .shubhu-settings-toast-out,
+  .shubhu-settings-toast-check,
+  .shubhu-check-pop {
+    animation: none;
+  }
+}
+
+/* Library cards: hold-to-drag must never trigger the browser's image callout,
+   text selection or native context menu on touch devices. */
+.library-grid,
+.library-grid * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.library-grid img {
+  -webkit-user-drag: none;
+}
+
+/* ── Pull-to-refresh vinyl ────────────────────────────────────────────────
+   One keyframe only: the record spins while a refresh is in flight. Rotation
+   during the pull itself is an inline transform, so it can follow the finger.
+   Reduced-motion users never get this class: the hook omits the animation. */
+@keyframes ptr-vinyl-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+>>>>>>> Stashed changes

@@ -1,0 +1,7 @@
+At line:1 char:66
++ ... Users\dilip\.gemini\antigravity\scratch\spotify-clone-copy && npm run ...
++                                                                ~~
+The token '&&' is not a valid statement separator in this version.
+    + CategoryInfo          : ParserError: (:) [], ParentContainsErrorRecordException
+    + FullyQualifiedErrorId : InvalidEndOfLine
+ 
