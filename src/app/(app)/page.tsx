@@ -61,6 +61,7 @@ import { TopSongsCoverflow } from "@/components/home/TopSongsCoverflow";
 import { ReplaySection } from "@/components/home/ReplaySection";
 import { PullToRefreshVinyl } from "@/components/home/PullToRefreshVinyl";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
+import { SPARKLE_EVENT } from "@/lib/sparkle";
 import { DOWNLOAD_TEST_NOTE } from "@/lib/testDownloadProvider";
 import { readCachedHomeChart, writeCachedHomeChart } from "@/lib/homeChart";
 import { getDefaultArtworkFallbackUrl, getTrackArtworkFallbackUrl, getTrackArtworkUrl, getYouTubeArtworkUrl, normalizeArtworkUrl } from "@/lib/artwork";
@@ -195,7 +196,11 @@ export default function Home() {
     await refreshLibrary();
     // The same signal the player already uses to tell Home its data moved on;
     // the mix rows and Replay listen for it and refetch.
-    if (typeof window !== "undefined") window.dispatchEvent(new Event("storage"));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("storage"));
+      // Pull-to-refresh gets the same sparkle a page reload shows.
+      window.dispatchEvent(new Event(SPARKLE_EVENT));
+    }
   }, [refreshLibrary]);
   const pullRefresh = usePullToRefresh({
     scrollerRef: homeScrollerRef,

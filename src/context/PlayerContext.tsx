@@ -54,6 +54,9 @@ interface YTPlayerInstance {
   cueVideoById?: (params: { videoId: string; startSeconds?: number } | string) => void;
   playVideo: () => void;
   pauseVideo: () => void;
+  /** YouTube iframe only: autoplay guards may start the player muted. */
+  unMute?: () => void;
+  mute?: () => void;
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   setVolume: (volume: number) => void;
   getVolume: () => number;
@@ -159,6 +162,8 @@ function createAudioPlayer(audio: HTMLAudioElement): YTPlayerInstance {
       audio.play().catch(() => {});
     },
     pauseVideo: () => audio.pause(),
+    unMute: () => { audio.muted = false; },
+    mute: () => { audio.muted = true; },
     seekTo: (seconds) => {
       audio.currentTime = seconds;
     },
@@ -388,6 +393,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const [playbackRate, setPlaybackRateState] = useState(1.0);
   const [availableRates, setAvailableRates] = useState<number[]>([0.5, 0.75, 1.0, 1.25, 1.5, 2.0]);
+
+  // Long-lived callbacks (gesture unlock, player onReady) read the current
+  // volume and mute state without being re-bound on every render.
+  const volumeRef = useRef(volume);
+  const isMutedRef = useRef(isMuted);
+  useEffect(() => {
+    volumeRef.current = volume;
+    isMutedRef.current = isMuted;
+  }, [volume, isMuted]);
 
   const [user, setUser] = useState<UserProfile | null>(null);
   const [savedPosition, setSavedPosition] = useState(0);
@@ -1374,7 +1388,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             onReady: () => {
               try {
                 if (ytRealRef.current) {
-                  ytRealRef.current.setVolume(volume * 100);
+                  ytRealRef.current.setVolume(Math.round(volumeRef.current * 100));
+                  if (isMutedRef.current) ytRealRef.current.mute?.();
                   const rates = ytRealRef.current.getAvailablePlaybackRates();
                   if (Array.isArray(rates) && rates.length > 0) {
                     setAvailableRates(rates);
@@ -1598,6 +1613,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   };
 
   // ── Playback actions ───────────────────────────────────────────────────────
+  // Chrome, Brave and Safari only start audio inside a user gesture. Every
+  // start that comes from a tap goes through here, so the iframe is unmuted
+  // and told to play in the same task as the tap.
+  const startFromGesture = () => {
+    const player = ytPlayerRef.current;
+    if (!player) return;
+    try {
+      if (!isMutedRef.current) {
+        player.unMute?.();
+        player.setVolume?.(Math.round(volumeRef.current * 100));
+      } else {
+        player.mute?.();
+      }
+      player.playVideo();
+    } catch { /* player not ready */ }
+  };
+
   const playTrack = async (
     track: Track,
     newQueue?: Track[],
@@ -1752,7 +1784,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const player = ytPlayerRef.current;
         if (player?.loadVideoById) {
           player.loadVideoById({ videoId: candidateId as string, startSeconds: 0 });
-          player.playVideo();
+          startFromGesture();
           // A new load can reset the level, so re-request the saved preference.
           applyAudioQuality();
           setIsPlaying(true);
@@ -1829,7 +1861,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           ) {
             // Restored song is already cued: resume at the saved playhead.
             ytRealRef.current.seekTo(savedPosition, true);
-            ytRealRef.current.playVideo();
+            startFromGesture();
             setCurrentTime(savedPosition);
             setPlaybackClock({ currentTime: savedPosition });
             setSavedPosition(0);
@@ -1846,7 +1878,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             });
           }
         } else {
-          player.playVideo();
+          startFromGesture();
           setIsPlaying(true);
         }
       }
@@ -2539,7 +2571,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           title: currentTrack.title,
           artist: currentTrack.artist,
           album: currentTrack.album || "",
-          artwork: currentTrack.coverUrl ? [{ src: currentTrack.coverUrl, sizes: "512x512" }] : [],
+          // Always give the lock screen an image; a missing cover used the
+          // app's default artwork in the UI, so the OS gets the same one.
+          artwork: [
+            {
+              src: currentTrack.coverUrl || getDefaultArtworkFallbackUrl(),
+              sizes: "512x512",
+              type: "image/png",
+            },
+          ],
         })
       : null;
   }, [currentTrack]);
