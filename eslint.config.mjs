@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Compiled TypeScript for the node:test suites is generated output.
+    ".tmp-carousel/**",
+    // Node test files use CommonJS require on purpose.
+    "tests/**",
   ]),
 ]);
 

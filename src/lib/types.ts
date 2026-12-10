@@ -6,9 +6,21 @@ export interface Track {
   coverUrl: string;
   duration: number; // in seconds
   youtubeId?: string;
+  artistId?: string;
   previewUrl?: string;
   genre?: string;
   language?: string;
+  /**
+   * A direct, legally downloadable audio URL. Only providers that own or are
+   * licensed to distribute the audio may set this (never YouTube).
+   */
+  downloadUrl?: string;
+  downloadMimeType?: string;
+  /** Expected byte size, when the provider knows it. */
+  fileSize?: number;
+  /** "test" marks the isolated temporary provider. */
+  source?: "test" | "youtube" | "external";
+  isTest?: boolean;
 }
 
 export interface Playlist {
@@ -29,8 +41,25 @@ export interface SavedPlaylist {
   trackCount: number;
 }
 
+/** An album the listener saved to their Library (local-only, like followed artists). */
+export interface SavedAlbum {
+  id: string;
+  title: string;
+  author: string;
+  thumbnail: string;
+  trackCount: number;
+}
+
+export interface FollowedArtist {
+  browseId: string;
+  name: string;
+  thumbnail: string;
+}
+
 export interface UserProfile {
   id: string;
   username: string;
   avatar: string;
+  /** Present only for signed-in accounts; guests have none. */
+  email?: string;
 }

@@ -1,13 +1,57 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState, useRef } from "react";
-import { Track, Playlist, UserProfile, SavedPlaylist } from "@/lib/types";
+import { Track, Playlist, UserProfile, SavedPlaylist, SavedAlbum, FollowedArtist } from "@/lib/types";
 import { CURATED_TRACKS } from "@/lib/musicProvider";
 import { getSimilarSongs } from "@/lib/similarity";
+import { getDefaultArtworkFallbackUrl } from "@/lib/artwork";
+import { MOBILE_DOWNLOADS_ENABLED } from "@/lib/features";
+import { setPlaybackClock } from "@/context/playbackClock";
+import { removeArtistPageItem } from "@/lib/artistPageClient";
+import { getActiveDataMode } from "@/lib/dataMode";
+import {
+  getActiveAudioQuality,
+  markAudioQualityHydrated,
+  resolveYouTubeQuality,
+  subscribeAudioQuality,
+} from "@/lib/audioQuality";
 import { isValidVideoId } from "@/lib/videoId";
+import {
+  loadQueueState,
+  saveQueueState,
+  saveQueueStateThrottled,
+} from "@/lib/queuePersistence";
+import {
+  getOfflineAudio,
+  removeOfflineAudio,
+  clearOfflineAudio,
+  listOfflineAudio,
+} from "@/lib/offlineAudio";
+import {
+  downloadManager,
+  type DownloadBatch,
+  type DownloadCompletedRecord,
+  type DownloadGroupInfo,
+  type DownloadJob,
+  type DownloadRecordMeta,
+  type EnqueueResult,
+} from "@/lib/downloadManager";
+import {
+  downloadCollections,
+  type DownloadCollectionRecord,
+} from "@/lib/downloadCollections";
+import {
+  DOWNLOAD_TEST_PLAYLIST_HIDE_KEY,
+  getDownloadTestPlaylist,
+  isDownloadTestTrack,
+  isDownloadTestTrackId,
+  resolveDownloadSource,
+} from "@/lib/testDownloadProvider";
 
 interface YTPlayerInstance {
   loadVideoById: (params: { videoId: string; startSeconds?: number } | string) => void;
+  /** Loads a video paused, so a restored queue sits ready without playing. */
+  cueVideoById?: (params: { videoId: string; startSeconds?: number } | string) => void;
   playVideo: () => void;
   pauseVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
@@ -18,6 +62,9 @@ interface YTPlayerInstance {
   getAvailablePlaybackRates: () => number[];
   getCurrentTime: () => number;
   getDuration: () => number;
+  /** YouTube iframe only: requests a playback level for the audio preference. */
+  setPlaybackQuality?: (quality: string) => void;
+  getAvailableQualityLevels?: () => string[];
 }
 
 export interface SleepTimerOption {
@@ -35,6 +82,100 @@ export const SLEEP_TIMER_OPTIONS: SleepTimerOption[] = [
   { label: "End of song", seconds: null },
 ];
 
+export type ThemeId = "aurora" | "ocean" | "graphite";
+
+export interface AuthResult {
+  ok: boolean;
+  error?: string;
+}
+
+/** Ordered, device-local collection reference (audio bytes stay in `audio`). */
+export type { DownloadCollectionRecord } from "@/lib/downloadCollections";
+
+export interface DownloadBatchResult {
+  total: number;
+  queued: number;
+  alreadyDownloaded: number;
+  unavailable: number;
+  errors: { trackId: string; error: string }[];
+}
+
+export interface OfflineFileInfo {
+  size: number;
+  savedAt: number;
+}
+
+/** One open play, so end/skip/manual-next can be told apart. Never rendered. */
+interface PlayContext {
+  songId: string;
+  instanceId: string;
+  startedAt: number;
+  lastPosition: number;
+  /** Time actually heard (seeks do not count), used to classify a skip. */
+  listenedSeconds: number;
+  /** Position at the previous tick, so a seek jump is not mistaken for play time. */
+  lastTickPosition: number;
+  duration: number;
+  seeked: boolean;
+  track: Track;
+}
+
+/** A listening signal on its way to /api/activity. */
+interface ActivityEvent {
+  kind: "play" | "complete" | "skip" | "like" | "unlike" | "playlist_add";
+  songId: string;
+  instanceId?: string;
+  positionSeconds?: number;
+  durationSeconds?: number;
+  replay?: boolean;
+  negative?: boolean;
+  track?: Track;
+}
+
+/** Options for the single existing playback entry point. */
+interface PlayTrackOptions {
+  /** Let Smart Queue append recommendations after playback starts. */
+  appendSimilar?: boolean;
+  /** The supplied queue is already in the active shuffle order. */
+  shuffleOrder?: boolean;
+}
+
+/** Fisher–Yates: a genuinely randomized queue, not a comparison sort. */
+function randomizedQueue(tracks: Track[]): Track[] {
+  const result = [...tracks];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+/** Wraps an <audio> element in the same interface as the YouTube player, so
+ *  downloaded songs play through the exact same transport code. */
+function createAudioPlayer(audio: HTMLAudioElement): YTPlayerInstance {
+  return {
+    loadVideoById: () => {},
+    playVideo: () => {
+      audio.play().catch(() => {});
+    },
+    pauseVideo: () => audio.pause(),
+    seekTo: (seconds) => {
+      audio.currentTime = seconds;
+    },
+    setVolume: (v) => {
+      audio.volume = Math.min(1, Math.max(0, v / 100));
+    },
+    getVolume: () => audio.volume * 100,
+    setPlaybackRate: (r) => {
+      audio.playbackRate = r;
+    },
+    getPlaybackRate: () => audio.playbackRate,
+    getAvailablePlaybackRates: () => [0.5, 0.75, 1, 1.25, 1.5, 2],
+    getCurrentTime: () => audio.currentTime,
+    getDuration: () => (Number.isFinite(audio.duration) ? audio.duration : 0),
+  };
+}
+
 interface PlayerContextType {
   currentTrack: Track | null;
   isPlaying: boolean;
@@ -51,6 +192,10 @@ interface PlayerContextType {
   likedSongIds: Set<string>;
   playlists: Playlist[];
   savedPlaylists: SavedPlaylist[];
+  savedAlbums: SavedAlbum[];
+  followedArtists: FollowedArtist[];
+  theme: ThemeId;
+  setTheme: (theme: ThemeId) => void;
   mobileExpanded: boolean;
   playbackRate: number;
   availableRates: number[];
@@ -58,11 +203,17 @@ interface PlayerContextType {
   sleepRemainingSeconds: number;
   sleepAtEndOfSong: boolean;
   sleepTimerNotice: string | null;
+  crossfade: number | null; // in seconds, null means off
+  setCrossfade: (duration: number | null) => void;
   setPlaybackRate: (rate: number) => void;
   setMobileExpanded: (v: boolean) => void;
   setAppQueue: (newQueue: Track[]) => void;
+  /** Moves one queue slot to another, keeping the playing song current. */
+  moveQueueItem: (from: number, to: number) => void;
   playNext: (track: Track) => void;
-  playTrack: (track: Track, newQueue?: Track[]) => Promise<void>;
+  playTrack: (track: Track, newQueue?: Track[], options?: PlayTrackOptions) => Promise<void>;
+  /** Starts a playlist from a random track with its queue shuffled in place. */
+  playShuffledQueue: (tracks: Track[]) => Promise<void>;
   togglePlay: () => void;
   nextTrack: () => void;
   prevTrack: () => void;
@@ -82,6 +233,44 @@ interface PlayerContextType {
   deletePlaylist: (playlistId: string) => Promise<void>;
   removeFromPlaylist: (playlistId: string, trackId: string) => Promise<void>;
   toggleSavedPlaylist: (playlist: SavedPlaylist) => void;
+  /** Save / unsave an album in the Library (local-only). */
+  toggleSavedAlbum: (album: SavedAlbum) => void;
+  toggleFollowArtist: (artist: FollowedArtist) => void;
+  /** Songs in the account's synced Downloads list (on any device). */
+  downloads: Track[];
+  /** Track ids whose audio is stored on THIS device and plays offline. */
+  offlineIds: Set<string>;
+  /** 0..1 while a download is in progress, keyed by track id. */
+  downloadProgress: Record<string, number>;
+  /** Live central-manager jobs (queued/downloading/failed/…). */
+  downloadJobs: DownloadJob[];
+  /** Metadata for audio actually stored on this device. */
+  downloadRecords: DownloadRecordMeta[];
+  /** One card per downloaded playlist/album plus Downloaded Songs. */
+  downloadCollections: DownloadCollectionRecord[];
+  /** Outcomes of individual download requests (including partial batches). */
+  downloadBatches: DownloadBatch[];
+  downloadOnline: boolean;
+  /** User-visible playback failure (e.g. a missing/corrupt local file). */
+  playbackError: string | null;
+  clearPlaybackError: () => void;
+  /** Dedicated temporary test playlist (never part of the synced library). */
+  downloadTestPlaylist: Playlist;
+  downloadTestPlaylistVisible: boolean;
+  hideDownloadTestPlaylist: () => void;
+  downloadTrack: (track: Track, group?: DownloadGroupInfo) => Promise<AuthResult>;
+  downloadTracks: (tracks: Track[], group?: DownloadGroupInfo) => Promise<EnqueueResult>;
+  retryDownload: (id: string) => boolean;
+  cancelDownload: (id: string) => boolean;
+  clearFinishedDownloads: () => void;
+  /** Removes the song from one collection only; stored audio is kept. */
+  removeTrackFromDownloadCollection: (collectionId: string, trackId: string) => Promise<void>;
+  /** Explicit permanent-delete action (removes the stored audio Blob). */
+  deleteDownloadedAudio: (track: Track) => Promise<void>;
+  removeDownload: (track: Track) => Promise<void>;
+  signIn: (email: string, pin: string) => Promise<AuthResult>;
+  signUp: (email: string, pin: string) => Promise<AuthResult>;
+  signOut: () => Promise<void>;
 }
 
 const PlayerContext = createContext<PlayerContextType | null>(null);
@@ -108,8 +297,83 @@ function lsGetJSON<T>(key: string, fallback: T): T {
   if (!raw) return fallback;
   try { return JSON.parse(raw) as T; } catch { return fallback; }
 }
+/** Writes only when the value differs; returns whether it changed. */
+function lsSetIfChanged(key: string, value: string): boolean {
+  if (lsGet(key) === value) return false;
+  lsSet(key, value);
+  return true;
+}
+
+// Everything cached from the signed-in library. "[]" rather than removal so
+// the home page's storage listener (which ignores missing keys) also clears.
+const LIBRARY_CACHE_KEYS = [
+  "shubhu_liked_ids",
+  "likedSongs",
+  "shubhu_liked_songs",
+  "shubhu_playlists",
+  "playlists",
+  "savedPlaylists",
+  "savedAlbums",
+  "shubhu_followed_artists",
+  "recentlyPlayed",
+  "shubhu_downloads",
+];
+function clearLibraryCaches() {
+  LIBRARY_CACHE_KEYS.forEach((key) => lsSet(key, "[]"));
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("storage"));
+}
+
+const REFRESH_MIN_GAP_MS = 4000;
+const REFRESH_INTERVAL_MS = 45_000;
+const RECENT_KEEP = 6;
+// Don't prune a just-saved local download before the server list has caught up.
+const DOWNLOAD_PRUNE_GRACE_MS = 2 * 60_000;
+
+// How often the time tracker polls the engine. 250 ms keeps the progress bar
+// smooth; set NEXT_PUBLIC_PLAYBACK_TICK_MS=500 to halve the work without
+// changing anything else. The 2 s seek guard below already tolerates both.
+const PLAYBACK_TICK_MS = (() => {
+  const raw = Number(process.env.NEXT_PUBLIC_PLAYBACK_TICK_MS);
+  return Number.isFinite(raw) && raw >= 250 && raw <= 1000 ? raw : 250;
+})();
+
+// Time and randomness live outside the component so React Compiler can prove
+// renders are pure. Playback bookkeeping still gets real, unique timestamps.
+const nowMs = () => Date.now();
+const shortRandomId = () => Math.random().toString(36).slice(2, 8);
+const createPlayInstanceId = () => `${nowMs().toString(36)}_${shortRandomId()}`;
+
+const DOWNLOAD_TEST_PLAYLIST = getDownloadTestPlaylist();
 
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
+  // Start on Aurora Glow so SSR and the first client render match. The
+  // pre-paint script in layout.tsx has already put the stored theme on <html>;
+  // this effect only re-syncs React state and re-applies it (no flash).
+  const [theme, setThemeValue] = useState<ThemeId>("aurora");
+  const [themeReady, setThemeReady] = useState(false);
+
+  useEffect(() => {
+    const stored = lsGet("shubhu_theme");
+    queueMicrotask(() => {
+      setThemeValue(stored === "ocean" || stored === "graphite" ? stored : "aurora");
+      setThemeReady(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!themeReady) return;
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme, themeReady]);
+
+  const setTheme = (next: ThemeId) => {
+    setThemeValue(next);
+    lsSet("shubhu_theme", next);
+    // Apply immediately; the effect below keeps React state and <html> in sync.
+    if (typeof document !== "undefined") {
+      document.documentElement.setAttribute("data-theme", next);
+    }
+  };
+
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [queue, setQueue] = useState<Track[]>([]);
@@ -134,6 +398,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [sleepAtEndOfSong, setSleepAtEndOfSong] = useState(false);
   const [sleepTimerNotice, setSleepTimerNotice] = useState<string | null>(null);
 
+  // Crossfade settings (stored in localStorage for persistence)
+  const storedCrossfade = lsGetJSON<number | null>("shubhu_crossfade", null);
+  const [crossfade, setCrossfade] = useState<number | null>(storedCrossfade ?? null);
+  useEffect(() => {
+    if (crossfade !== storedCrossfade) {
+      lsSetIfChanged("shubhu_crossfade", crossfade !== null ? String(crossfade) : "null");
+    }
+  }, [crossfade]);
+
   // Initialise liked songs from localStorage immediately (SSR-safe lazy init)
   const [likedSongIds, setLikedSongIds] = useState<Set<string>>(() => {
     if (typeof window === "undefined") return new Set<string>();
@@ -156,13 +429,114 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return Array.isArray(stored) ? stored : [];
   });
 
-  // YouTube player reference
+  // Saved albums (local-only, same storage approach as saved playlists)
+  const [savedAlbums, setSavedAlbums] = useState<SavedAlbum[]>(() => {
+    if (typeof window === "undefined") return [];
+    const stored = lsGetJSON<SavedAlbum[]>("savedAlbums", []);
+    return Array.isArray(stored) ? stored : [];
+  });
+
+  // Followed artists (local-only, same storage approach as playlists/likes)
+  const [followedArtists, setFollowedArtists] = useState<FollowedArtist[]>(() => {
+    if (typeof window === "undefined") return [];
+    const stored = lsGetJSON<FollowedArtist[]>("shubhu_followed_artists", []);
+    return Array.isArray(stored) ? stored : [];
+  });
+
+  // Synced Downloads list (any device) and which of those are on this device.
+  const [downloads, setDownloads] = useState<Track[]>(() => {
+    if (typeof window === "undefined") return [];
+    const stored = lsGetJSON<Track[]>("shubhu_downloads", []);
+    return Array.isArray(stored) ? stored : [];
+  });
+  const [offlineIds, setOfflineIds] = useState<Set<string>>(new Set());
+  const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
+  const [downloadJobs, setDownloadJobs] = useState<DownloadJob[]>(
+    () => downloadManager.getSnapshot().jobs,
+  );
+  const [downloadRecords, setDownloadRecords] = useState<DownloadRecordMeta[]>(
+    () => downloadManager.getSnapshot().records,
+  );
+  const [downloadCollectionsState, setDownloadCollectionsState] = useState<DownloadCollectionRecord[]>(
+    () => downloadCollections.getSnapshot(),
+  );
+  const [downloadBatches, setDownloadBatches] = useState<DownloadBatch[]>(
+    () => downloadManager.getSnapshot().batches,
+  );
+  const [downloadOnline, setDownloadOnline] = useState<boolean>(
+    () => downloadManager.getSnapshot().online,
+  );
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [downloadTestPlaylistVisible, setDownloadTestPlaylistVisible] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    return lsGet(DOWNLOAD_TEST_PLAYLIST_HIDE_KEY) !== "1";
+  });
+  const offlineIdsRef = useRef<Set<string>>(new Set());
+  const downloadsRef = useRef<Track[]>(downloads);
+
+  // Library sync bookkeeping.
+  const refreshSeqRef = useRef(0);         // newest request wins; stale responses are dropped
+  const lastRefreshAtRef = useRef(0);
+  const pendingWritesRef = useRef(0);      // in-flight local changes the server hasn't seen yet
+  const userIdRef = useRef<string | null>(null);
+
+  // ── Recommendation signals ────────────────────────────────────────────────
+  // Handlers below record what happened; nothing here renders, and playback /
+  // queue state stays exactly as it is above. Sends are best-effort.
+  const playCtxRef = useRef<PlayContext | null>(null);
+  /** Set below; lets the pagehide listener save without a render-time cycle. */
+  const persistQueueForUnloadRef = useRef<(immediate?: boolean) => void>(() => {});
+  const closePlayRef = useRef<(kind: "complete" | "skip", negative?: boolean) => void>(() => {});
+  const sessionIdRef = useRef<string>("");
+  const sessionPlayedRef = useRef<Set<string>>(new Set());
+  const activityBufferRef = useRef<ActivityEvent[]>([]);
+  const activityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // YouTube player reference. `ytPlayerRef` is the ACTIVE engine: either the
+  // real YouTube player or the <audio> adapter used for downloaded songs.
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
+  const ytRealRef = useRef<YTPlayerInstance | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioPlayerRef = useRef<YTPlayerInstance | null>(null);
+  const audioObjectUrlRef = useRef<string | null>(null);
+  const handleSongEndRef = useRef<() => void>(() => {});
   const timeUpdateInterval = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  /**
+   * Asks the YouTube iframe for the level that matches the saved audio
+   * preference. Downloading/offline playback already used the chosen bitrate,
+   * so only the streaming engine needs this.
+   */
+  const applyAudioQuality = () => {
+    const player = ytRealRef.current;
+    if (!player?.setPlaybackQuality) return;
+    try {
+      const available = player.getAvailableQualityLevels?.() ?? [];
+      player.setPlaybackQuality(resolveYouTubeQuality(getActiveAudioQuality(), available));
+    } catch {
+      // Some embeds refuse quality changes; playback continues unaffected.
+    }
+  };
+
+  // Apply a changed preference to the live player without restarting the song.
+  useEffect(() => {
+    markAudioQualityHydrated();
+    return subscribeAudioQuality(() => applyAudioQuality());
+  }, []);
 
   // Sleep timer deadline lives in a ref so the interval can read it without restarting.
   const sleepEndsAtRef = useRef<number | null>(null);
   const sleepAtEndOfSongRef = useRef(false);
+
+  const resetLibraryState = () => {
+    refreshSeqRef.current++; // drop any response still in flight
+    clearLibraryCaches();
+    setLikedSongIds(new Set());
+    setPlaylists([]);
+    setSavedPlaylists([]);
+    setFollowedArtists([]);
+    setDownloads([]);
+  };
 
   // ── 1. Initialize User & Device ID on mount ──────────────────────────────
   useEffect(() => {
@@ -172,72 +546,536 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       lsSet("shubhu_device_id", deviceId);
     }
 
-    // Restore user profile from localStorage first (instant)
+    // Restore user profile and last playback position after the hydration
+    // commit so React Compiler does not cascade renders from this effect.
     const cachedUser = lsGetJSON<UserProfile | null>("shubhu_user", null);
-    if (cachedUser) setUser(cachedUser);
+    queueMicrotask(() => {
+      if (cachedUser) setUser(cachedUser);
 
-    // Restore last played song & position on app reload (paused state)
-    try {
-      const last = lsGetJSON<{ song: Track; position: number; timestamp: number } | null>(
-        "lastPlayedSong",
-        null
-      );
-      if (last?.song) {
-        setCurrentTrack(last.song);
-        setDuration(last.song.duration || 0);
-        setCurrentTime(last.position || 0);
-        setSavedPosition(last.position || 0);
-        setIsPlaying(false);
-      }
-    } catch {}
+      try {
+        // Queue first: it carries the same song *and* the list around it, so
+        // next/previous keep working after a reload.
+        const savedQueue = loadQueueState();
+        if (savedQueue) {
+          const index = savedQueue.currentIndex;
+          const track = savedQueue.queue[index];
+          queueRef.current = savedQueue.queue;
+          currentIndexRef.current = index;
+          setQueue(savedQueue.queue);
+          setCurrentIndex(index);
+          setCurrentTrack(track);
+          setDuration(track.duration || 0);
+          setCurrentTime(savedQueue.currentTime);
+          playheadRef.current = savedQueue.currentTime;
+          setSavedPosition(savedQueue.currentTime);
+          setPlaybackClock({
+            currentTime: savedQueue.currentTime,
+            duration: track.duration || 0,
+          });
+          setIsPlaying(false);
+          cueRestoredTrack(track, savedQueue.currentTime);
+          return;
+        }
 
-    // Then try to sync with the API (best-effort)
+        const last = lsGetJSON<{ song: Track; position: number; timestamp: number } | null>(
+          "lastPlayedSong",
+          null
+        );
+        if (last?.song) {
+          setCurrentTrack(last.song);
+          setDuration(last.song.duration || 0);
+          setCurrentTime(last.position || 0);
+          setSavedPosition(last.position || 0);
+          // Seed the live clock too, so a subscriber's first render matches.
+          setPlaybackClock({
+            currentTime: last.position || 0,
+            duration: last.song.duration || 0,
+          });
+          setIsPlaying(false);
+        }
+      } catch {}
+    });
+
+    // Which downloaded songs are stored on this device.
+    listOfflineAudio()
+      .then((rows) => {
+        const ids = new Set(rows.map((r) => r.id));
+        offlineIdsRef.current = ids;
+        setOfflineIds(ids);
+      })
+      .catch(() => {});
+
+    // Then ask the server who we are: the signed-in account if the session
+    // cookie is valid, otherwise this device's guest profile (best-effort).
     fetch(`/api/user?id=${deviceId}`)
       .then((res) => res.json())
       .then((data) => {
-        if (data.user) {
-          setUser(data.user);
-          lsSet("shubhu_user", JSON.stringify(data.user));
-        }
+        if (!data.user) return;
+        // Signed in before, but the session is gone (expired or revoked): the
+        // cached library belongs to that account, so don't show it to a guest.
+        if (cachedUser?.email && !data.user.email) resetLibraryState();
+        setUser(data.user);
+        lsSet("shubhu_user", JSON.stringify(data.user));
       })
       .catch((err) => console.error("Error fetching user:", err));
   }, []);
 
-  // ── 2. Sync liked songs & playlists from API once user is loaded ──────────
-  useEffect(() => {
-    if (user?.id) {
-      refreshLibrary();
+  // ── 2. Library sync ────────────────────────────────────────────────────────
+  // The server is the source of truth. We pull on login, when the tab regains
+  // focus, when the network returns, and every 45 s while visible, so changes
+  // made on another device show up here.
+
+  /** POST to /api/library as the current identity; tracks in-flight writes. */
+  const postLibrary = async (body: Record<string, unknown>): Promise<boolean> => {
+    pendingWritesRef.current++;
+    try {
+      const res = await fetch("/api/library", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: userIdRef.current, ...body }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      pendingWritesRef.current--;
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  };
+
+  const postLibraryRef = useRef(postLibrary);
+  useEffect(() => {
+    postLibraryRef.current = postLibrary;
+  });
+  useEffect(() => {
+    downloadsRef.current = downloads;
+  }, [downloads]);
+
+  // Mirror the singleton download manager into React state. All progress comes
+  // from real streamed bytes; this subscription never writes fake progress.
+  useEffect(() => {
+    const unsubscribe = downloadManager.subscribe(() => {
+      const snapshot = downloadManager.getSnapshot();
+      setDownloadJobs(snapshot.jobs);
+      setDownloadRecords(snapshot.records);
+      setDownloadBatches(snapshot.batches);
+      setDownloadOnline(snapshot.online);
+      const progress: Record<string, number> = {};
+      for (const job of snapshot.jobs) {
+        if (job.status === "downloading" && job.total > 0) {
+          progress[job.id] = Math.min(1, job.loaded / job.total);
+        }
+      }
+      setDownloadProgress(progress);
+    });
+    void downloadManager.hydrate();
+    return unsubscribe;
+  }, []);
+
+  // Mirror the collection registry. It only stores ordered references, never
+  // audio bytes, and is hydrated from existing records for backward compatibility.
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = downloadCollections.subscribe(() => {
+      setDownloadCollectionsState(downloadCollections.getSnapshot());
+    });
+    void (async () => {
+      await downloadManager.hydrate();
+      if (!cancelled) {
+        await downloadCollections.hydrate(downloadManager.getSnapshot().records);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  // Completion/removal persistence. The manager owns the Blob; this context
+  // owns the account's Downloads list and the local id set used by playback.
+  useEffect(() => {
+    const handleCompleted = async (record: DownloadCompletedRecord) => {
+      const existing = downloadsRef.current.find((track) => track.id === record.id);
+      const track: Track = existing
+        ? {
+            ...existing,
+            youtubeId: existing.youtubeId ?? record.youtubeId,
+            coverUrl: existing.coverUrl || record.coverUrl || getDefaultArtworkFallbackUrl(),
+          }
+        : {
+            id: record.id,
+            title: record.title ?? record.id,
+            artist: record.artist ?? "Unknown artist",
+            album: record.album ?? "Downloads",
+            coverUrl: record.coverUrl ?? getDefaultArtworkFallbackUrl(),
+            duration: record.duration ?? 0,
+            youtubeId: record.youtubeId,
+          };
+      offlineIdsRef.current = new Set(offlineIdsRef.current).add(track.id);
+      setOfflineIds(new Set(offlineIdsRef.current));
+      // Collection membership is a reference only; the Blob stays in audioStorage.
+      void downloadCollections.addCompleted(record);
+
+      // Temporary test fixtures stay on this device only. They must never
+      // enter the account's synced Downloads library.
+      if (isDownloadTestTrackId(record.id)) return;
+
+      const next = [track, ...downloadsRef.current.filter((item) => item.id !== track.id)];
+      downloadsRef.current = next;
+      setDownloads(next);
+      lsSet("shubhu_downloads", JSON.stringify(next));
+      if (!(await postLibraryRef.current({ action: "add_download", track }))) {
+        const pending = lsGetJSON<Track[]>("shubhu_download_pending", []);
+        lsSet("shubhu_download_pending", JSON.stringify([track, ...pending.filter((t) => t.id !== track.id)]));
+      }
+    };
+
+    const handleRemoved = async (id: string) => {
+      const track = downloadsRef.current.find((item) => item.id === id);
+      offlineIdsRef.current = new Set([...offlineIdsRef.current].filter((item) => item !== id));
+      setOfflineIds(new Set(offlineIdsRef.current));
+      void downloadCollections.purgeTrack(id);
+
+      // Stop a removed file immediately; the persisted blob is already deleted
+      // by the manager. Queue/index/currentTrack are left untouched.
+      const audio = audioElRef.current;
+      if (currentTrackRef.current?.id === id && audio) {
+        ytPlayerRef.current?.pauseVideo();
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+        if (audioObjectUrlRef.current) {
+          URL.revokeObjectURL(audioObjectUrlRef.current);
+          audioObjectUrlRef.current = null;
+        }
+        if (ytRealRef.current) ytPlayerRef.current = ytRealRef.current;
+        setIsPlaying(false);
+      }
+
+      if (isDownloadTestTrackId(id)) return;
+      const next = downloadsRef.current.filter((item) => item.id !== id);
+      downloadsRef.current = next;
+      setDownloads(next);
+      lsSet("shubhu_downloads", JSON.stringify(next));
+      const pending = lsGetJSON<Track[]>("shubhu_download_pending", []);
+      lsSet("shubhu_download_pending", JSON.stringify(pending.filter((item) => item.id !== id)));
+      if (track) await postLibraryRef.current({ action: "remove_download", trackId: id });
+    };
+
+    const offCompleted = downloadManager.onCompleted(handleCompleted);
+    const offRemoved = downloadManager.onRemoved(handleRemoved);
+    return () => {
+      offCompleted();
+      offRemoved();
+    };
+  }, []);
+
+  /** Sends buffered listening signals. Never throws, never blocks playback. */
+  const flushActivity = () => {
+    if (activityTimerRef.current) {
+      clearTimeout(activityTimerRef.current);
+      activityTimerRef.current = null;
+    }
+    const events = activityBufferRef.current;
+    if (events.length === 0) return;
+    activityBufferRef.current = [];
+    const userId = userIdRef.current;
+    if (!userId) return;
+    fetch("/api/activity", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId, sessionId: sessionIdRef.current, events }),
+      keepalive: true,
+    }).catch(() => {});
+  };
+
+  const queueActivity = (event: ActivityEvent) => {
+    if (!userIdRef.current) return;
+    activityBufferRef.current.push(event);
+    if (activityBufferRef.current.length >= 20) {
+      flushActivity();
+      return;
+    }
+    if (activityTimerRef.current) return;
+    activityTimerRef.current = setTimeout(flushActivity, 1500);
+  };
+
+  /** Opens a play instance. Resuming the same song keeps the open instance. */
+  const startPlayContext = (track: Track) => {
+    const open = playCtxRef.current;
+    if (open && open.songId === track.id) return;
+    if (open) closePlay("skip");
+
+    const instanceId = createPlayInstanceId();
+    const replay = sessionPlayedRef.current.has(track.id);
+    sessionPlayedRef.current.add(track.id);
+    playCtxRef.current = {
+      songId: track.id,
+      instanceId,
+      startedAt: nowMs(),
+      lastPosition: 0,
+      listenedSeconds: 0,
+      lastTickPosition: 0,
+      duration: track.duration || 0,
+      seeked: false,
+      track,
+    };
+    queueActivity({
+      kind: "play",
+      songId: track.id,
+      instanceId,
+      positionSeconds: 0,
+      durationSeconds: track.duration || 0,
+      replay,
+      track,
+    });
+  };
+
+  /** Closes the open play exactly once; a completed or skipped play. */
+  const closePlay = (kind: "complete" | "skip", negative = false) => {
+    const ctx = playCtxRef.current;
+    if (!ctx) return;
+    playCtxRef.current = null;
+    // A skip is classified by how much was genuinely heard, so seeking to the
+    // end does not turn an early bail-out into a "late" (positive) skip.
+    const heard =
+      kind === "skip"
+        ? Math.max(0, Math.min(ctx.duration || Number.POSITIVE_INFINITY, ctx.listenedSeconds))
+        : ctx.lastPosition;
+    queueActivity({
+      kind,
+      songId: ctx.songId,
+      instanceId: ctx.instanceId,
+      positionSeconds: Math.round(heard),
+      durationSeconds: ctx.duration || ctx.track.duration || 0,
+      negative,
+      track: ctx.track,
+    });
+  };
+
+  // Per-tab session id, used to dedupe instances and to keep Home stable.
+  useEffect(() => {
+    closePlayRef.current = closePlay;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let sessionId: string | null = null;
+    try {
+      sessionId = sessionStorage.getItem("shubhu_session_id");
+    } catch {
+      sessionId = null;
+    }
+    if (!sessionId) {
+      sessionId = `s_${Math.random().toString(36).slice(2, 10)}`;
+      try {
+        sessionStorage.setItem("shubhu_session_id", sessionId);
+      } catch {}
+    }
+    sessionIdRef.current = sessionId;
+
+    const flush = () => flushActivity();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    // Leaving the page ends the open play: record what was heard instead of
+    // dropping the signal, then flush in one keepalive request.
+    const onPageHide = () => {
+      if (playCtxRef.current) closePlayRef.current("skip");
+      // Closing the app: keep the exact queue and playhead for next time.
+      persistQueueForUnloadRef.current(true);
+      flush();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("visibilitychange", onVisibility);
+      flush();
+    };
+  }, []);
+
+  // Keep the identity ref in step with the resolved user (guests included).
+  useEffect(() => {
+    userIdRef.current = user?.id ?? null;
   }, [user?.id]);
 
-  const refreshLibrary = async () => {
-    if (!user?.id) return;
+  /** Uploads data that only ever lived in this browser, once per identity. */
+  const importLocalOnce = async (userId: string): Promise<boolean> => {
+    if (lsGet("shubhu_imported_for") === userId) return true;
+    const payload = {
+      savedPlaylists: lsGetJSON<SavedPlaylist[]>("savedPlaylists", []),
+      followedArtists: lsGetJSON<FollowedArtist[]>("shubhu_followed_artists", []),
+      recentlyPlayed: lsGetJSON<Track[]>("recentlyPlayed", []),
+    };
+    const hasData = Object.values(payload).some((v) => Array.isArray(v) && v.length > 0);
+    if (hasData && !(await postLibrary({ action: "import_local", ...payload }))) return false;
+    lsSet("shubhu_imported_for", userId);
+    return true;
+  };
+
+  /** Re-sends downloads whose server write failed (e.g. while offline). */
+  const flushPendingDownloads = async () => {
+    const pending = lsGetJSON<Track[]>("shubhu_download_pending", []);
+    if (!Array.isArray(pending) || pending.length === 0) return;
+    const stillPending: Track[] = [];
+    for (const track of pending) {
+      if (!(await postLibrary({ action: "add_download", track }))) stillPending.push(track);
+    }
+    lsSet("shubhu_download_pending", JSON.stringify(stillPending));
+  };
+
+  const pullLibrary = async (force: boolean) => {
+    const userId = user?.id;
+    if (!userId) return;
+    if (!force) {
+      if (pendingWritesRef.current > 0) return;
+      if (nowMs() - lastRefreshAtRef.current < REFRESH_MIN_GAP_MS) return;
+    }
+    lastRefreshAtRef.current = nowMs();
+    userIdRef.current = userId;
+
     try {
-      const res = await fetch(`/api/library?userId=${user.id}`);
+      // Never overwrite local-only data with the server's copy before it has
+      // been uploaded; if the upload fails, keep the local copy and retry later.
+      if (!(await importLocalOnce(userId))) return;
+      await flushPendingDownloads();
+
+      const seq = ++refreshSeqRef.current;
+      const res = await fetch(`/api/library?userId=${encodeURIComponent(userId)}`, { cache: "no-store" });
+      if (!res.ok) return;
       const data = await res.json();
-      if (data.likedSongs) {
-        const ids = (data.likedSongs as Track[]).map((s) => s.id);
-        setLikedSongIds(new Set(ids));
-        lsSet("shubhu_liked_ids", JSON.stringify(ids));
-        lsSet("likedSongs", JSON.stringify(data.likedSongs));
-        lsSet("shubhu_liked_songs", JSON.stringify(data.likedSongs));
-      }
-      if (data.playlists) {
-        setPlaylists(data.playlists as Playlist[]);
-        lsSet("shubhu_playlists", JSON.stringify(data.playlists));
-        lsSet("playlists", JSON.stringify(data.playlists));
-      }
+      // Superseded by a newer request, a sign-out/in, or a local change that
+      // happened while we were waiting: skip, the next pull will converge.
+      if (seq !== refreshSeqRef.current || userIdRef.current !== userId) return;
+      if (!force && pendingWritesRef.current > 0) return;
+
+      applyLibrary(data);
     } catch (err) {
       console.error("Error refreshing library (API):", err);
     }
   };
 
+  const applyLibrary = (data: {
+    likedSongs?: Track[];
+    playlists?: Playlist[];
+    recentlyPlayed?: Track[];
+    savedPlaylists?: SavedPlaylist[];
+    followedArtists?: FollowedArtist[];
+    downloads?: Track[];
+  }) => {
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    let notifyHome = false;
+
+    if (data.likedSongs) {
+      const ids = data.likedSongs.map((s) => s.id);
+      setLikedSongIds((prev) =>
+        prev.size === ids.length && ids.every((id) => prev.has(id)) ? prev : new Set(ids),
+      );
+      lsSetIfChanged("shubhu_liked_ids", JSON.stringify(ids));
+      const json = JSON.stringify(data.likedSongs);
+      if (lsSetIfChanged("likedSongs", json)) notifyHome = true;
+      lsSetIfChanged("shubhu_liked_songs", json);
+    }
+
+    if (data.playlists) {
+      const next = data.playlists;
+      setPlaylists((prev) => (same(prev, next) ? prev : next));
+      const json = JSON.stringify(next);
+      lsSetIfChanged("shubhu_playlists", json);
+      lsSetIfChanged("playlists", json);
+    }
+
+    if (data.recentlyPlayed && pendingWritesRef.current === 0) {
+      // Recently played drives the home page's recommendations; it listens for
+      // "storage" events, so only fire one when it actually changed.
+      const recents = data.recentlyPlayed.slice(0, RECENT_KEEP);
+      if (lsSetIfChanged("recentlyPlayed", JSON.stringify(recents))) notifyHome = true;
+    }
+
+    if (data.savedPlaylists) {
+      const next = data.savedPlaylists;
+      setSavedPlaylists((prev) => (same(prev, next) ? prev : next));
+      lsSetIfChanged("savedPlaylists", JSON.stringify(next));
+    }
+
+    if (data.followedArtists) {
+      const next = data.followedArtists;
+      setFollowedArtists((prev) => (same(prev, next) ? prev : next));
+      lsSetIfChanged("shubhu_followed_artists", JSON.stringify(next));
+    }
+
+    if (data.downloads) {
+      const next = data.downloads;
+      setDownloads((prev) => (same(prev, next) ? prev : next));
+      lsSetIfChanged("shubhu_downloads", JSON.stringify(next));
+
+      // A song removed from Downloads on another device: free its audio here.
+      const keep = new Set(next.map((t) => t.id));
+      const pending = new Set(lsGetJSON<Track[]>("shubhu_download_pending", []).map((t) => t.id));
+      listOfflineAudio()
+        .then(async (rows) => {
+          const stale = rows.filter(
+            (r) =>
+              !isDownloadTestTrackId(r.id) &&
+              !keep.has(r.id) &&
+              !pending.has(r.id) &&
+              Date.now() - r.savedAt > DOWNLOAD_PRUNE_GRACE_MS,
+          );
+          if (stale.length === 0) return;
+          await Promise.all(stale.map((r) => removeOfflineAudio(r.id)));
+          const gone = new Set(stale.map((r) => r.id));
+          offlineIdsRef.current = new Set([...offlineIdsRef.current].filter((id) => !gone.has(id)));
+          setOfflineIds(new Set(offlineIdsRef.current));
+          await downloadManager.refreshFromStorage();
+        })
+        .catch(() => {});
+    }
+
+    if (notifyHome && typeof window !== "undefined") window.dispatchEvent(new Event("storage"));
+  };
+
+  // Public API: a forced pull (used right after local writes).
+  const refreshLibrary = () => pullLibrary(true);
+
+  // Always call the freshest pullLibrary from long-lived listeners.
+  const pullRef = useRef(pullLibrary);
+  useEffect(() => {
+    pullRef.current = pullLibrary;
+  });
+
+  useEffect(() => {
+    userIdRef.current = user?.id ?? null;
+    if (!user?.id) return;
+
+    pullRef.current(true);
+
+    const poll = () => {
+      if (document.visibilityState === "visible") pullRef.current(false);
+    };
+    document.addEventListener("visibilitychange", poll);
+    window.addEventListener("focus", poll);
+    window.addEventListener("online", poll);
+    const interval = setInterval(poll, REFRESH_INTERVAL_MS);
+    return () => {
+      document.removeEventListener("visibilitychange", poll);
+      window.removeEventListener("focus", poll);
+      window.removeEventListener("online", poll);
+      clearInterval(interval);
+    };
+  }, [user?.id]);
+
   // ── 3. Load YouTube IFrame API ─────────────────────────────────────────────
   const isRepeatRef = useRef(isRepeat);
   const isShuffleRef = useRef(isShuffle);
   const queueRef = useRef(queue);
+  const currentIndexRef = useRef(currentIndex);
   const currentTrackRef = useRef(currentTrack);
+  /** Last playhead seen by the ticker (or restored); the save fallback. */
+  const playheadRef = useRef(0);
+  /** Song id successfully cued (loaded paused) by the restore path. */
+  const cuedTrackIdRef = useRef<string | null>(null);
+  /** True only when the active queue itself was randomized by Shuffle Play. */
+  const shuffleQueueRef = useRef(false);
 
   useEffect(() => {
     isRepeatRef.current = isRepeat;
@@ -252,8 +1090,74 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [queue]);
 
   useEffect(() => {
-    currentTrackRef.current = currentTrack;
+    currentIndexRef.current = currentIndex;
+  }, [currentIndex]);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      currentTrackRef.current = currentTrack;
+    });
   }, [currentTrack]);
+
+  /**
+   * Saves the queue, the current index and the playhead. `immediate` writes
+   * right away (queue change, pause, page hide); otherwise the shared 5 s
+   * throttle coalesces the while-playing ticks.
+   */
+  const persistQueueState = (immediate = true) => {
+    const tracks = queueRef.current;
+    if (tracks.length === 0) return;
+    let time = playheadRef.current;
+    try {
+      const live = ytPlayerRef.current?.getCurrentTime?.();
+      if (typeof live === "number" && Number.isFinite(live) && live > 0) time = live;
+    } catch {
+      /* engine not ready yet */
+    }
+    const snapshot = { queue: tracks, currentIndex: currentIndexRef.current, currentTime: time };
+    if (immediate) saveQueueState(snapshot);
+    else saveQueueStateThrottled(snapshot);
+  };
+
+  const persistQueueRef = useRef(persistQueueState);
+  useEffect(() => {
+    persistQueueRef.current = persistQueueState;
+    persistQueueForUnloadRef.current = persistQueueState;
+  });
+
+  // Any queue or index change is persisted at once (add/remove, playlist
+  // switch, manual song pick), so the list is never a tick behind.
+  useEffect(() => {
+    persistQueueRef.current(true);
+  }, [queue, currentIndex]);
+
+  /**
+   * Puts a restored song on the streaming engine paused at `position`. The
+   * iframe is not ready immediately after a reload, so this retries briefly.
+   * Nothing is played: the user presses play to resume.
+   */
+  const cueRestoredTrack = (track: Track, position: number, attempt = 0) => {
+    const videoId = isValidVideoId(track.youtubeId)
+      ? track.youtubeId
+      : isValidVideoId(track.id)
+        ? track.id
+        : null;
+    if (!videoId) return;
+
+    const player = ytRealRef.current;
+    if (player?.cueVideoById) {
+      try {
+        ytPlayerRef.current = player;
+        player.cueVideoById({ videoId, startSeconds: position });
+        cuedTrackIdRef.current = track.id;
+      } catch {
+        /* player not ready; the play button still re-resolves the stream */
+      }
+      return;
+    }
+    if (attempt >= 40) return; // ~20 s, then playback re-resolves on play
+    setTimeout(() => cueRestoredTrack(track, position, attempt + 1), 500);
+  };
 
   // Helper to find similar tracks from /api/next and local scoring
   const fetchSimilarTracks = async (track: Track): Promise<Track[]> => {
@@ -269,24 +1173,65 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       ? track.id
       : null;
 
-    if (targetVideoId) {
+    // Personalized seeds first. Same queue, same append path below; on any
+    // problem this falls straight through to /api/next as before.
+    const recommendUserId = userIdRef.current;
+    if (recommendUserId && targetVideoId) {
       try {
-        const res = await fetch(`/api/next?videoId=${encodeURIComponent(targetVideoId)}`);
+        const queueIds = queueRef.current
+          .map((t) => t.id)
+          .filter(isValidVideoId)
+          .slice(0, 40)
+          .join(",");
+        const params = new URLSearchParams({
+          userId: recommendUserId,
+          section: "queue",
+          limit: "12",
+          seedVideoId: targetVideoId,
+          session: sessionIdRef.current,
+          queueIds,
+          mode: getActiveDataMode(),
+        });
+        const res = await fetch(`/api/recommend?${params.toString()}`);
+        if (res.ok) {
+          const data = (await res.json()) as { queueSeeds?: Track[] };
+          if (Array.isArray(data?.queueSeeds)) {
+            nextTracks = data.queueSeeds.filter(
+              (item) =>
+                Boolean(item) &&
+                (isValidVideoId(item.youtubeId) || isValidVideoId(item.id)) &&
+                !existingIds.has(item.id)
+            );
+          }
+        }
+      } catch {
+        /* fall through to /api/next */
+      }
+    }
+
+    if (nextTracks.length < 5 && targetVideoId) {
+      try {
+        const res = await fetch(
+          `/api/next?videoId=${encodeURIComponent(targetVideoId)}&mode=${getActiveDataMode()}`,
+        );
         if (res.ok) {
           const apiNext = await res.json();
           if (Array.isArray(apiNext) && apiNext.length > 0) {
-            nextTracks = apiNext
+            const knownIds = new Set([...existingIds, ...nextTracks.map((t) => t.id)]);
+            const mapped = apiNext
               .filter((item: { videoId?: string }) => isValidVideoId(item.videoId) && item.videoId !== targetVideoId)
               .map((item: { videoId: string; title: string; artist: string; album?: string; thumbnail?: string; duration?: number }) => ({
                 id: item.videoId,
                 title: item.title,
                 artist: item.artist,
                 album: item.album || "",
-                coverUrl: item.thumbnail || "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300",
+                coverUrl: item.thumbnail || getDefaultArtworkFallbackUrl(),
                 duration: item.duration || 180,
                 youtubeId: item.videoId,
                 audioUrl: "",
-              }));
+              }))
+              .filter((item: Track) => !knownIds.has(item.id));
+            nextTracks = [...nextTracks, ...mapped];
           }
         }
       } catch (err) {
@@ -313,7 +1258,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return similar;
   };
 
+  // `playTrack` is declared later; this ref lets the completion handler call
+  // the current implementation without creating a render-time circular binding.
+  const playTrackRef = useRef<
+    (track: Track, newQueue?: Track[], options?: PlayTrackOptions) => Promise<void>
+  >(async () => {});
+
   const handleSongEnd = async () => {
+    // The track genuinely finished: this is a completion, not a skip.
+    closePlay("complete");
+
     // Sleep timer: "End of song" pauses here and never advances the queue.
     if (sleepAtEndOfSongRef.current) {
       sleepAtEndOfSongRef.current = false;
@@ -333,10 +1287,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           ytPlayerRef.current.playVideo();
           setIsPlaying(true);
         } catch {
-          if (currentTrackRef.current) playTrack(currentTrackRef.current);
+          if (currentTrackRef.current) playTrackRef.current(currentTrackRef.current);
         }
       } else if (currentTrackRef.current) {
-        playTrack(currentTrackRef.current);
+        playTrackRef.current(currentTrackRef.current);
       }
       return;
     }
@@ -345,9 +1299,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (currentQueue.length === 0) return;
 
     if (isShuffleRef.current) {
-      const randomIndex = Math.floor(Math.random() * currentQueue.length);
-      setCurrentIndex(randomIndex);
-      playTrack(currentQueue[randomIndex]);
+      let nextIndex: number;
+      if (shuffleQueueRef.current) {
+        // Shuffle Play already randomized the queue, so advance through that
+        // order (wrapping at the end) instead of picking again at random.
+        const queuedIndex = currentIndexRef.current;
+        const fallbackIndex = currentQueue.findIndex(
+          (song) => song.id === currentTrackRef.current?.id,
+        );
+        const startIndex =
+          queuedIndex >= 0 && queuedIndex < currentQueue.length
+            ? queuedIndex
+            : Math.max(0, fallbackIndex);
+        nextIndex = (startIndex + 1) % currentQueue.length;
+      } else {
+        nextIndex = Math.floor(Math.random() * currentQueue.length);
+      }
+      currentIndexRef.current = nextIndex;
+      setCurrentIndex(nextIndex);
+      playTrackRef.current(
+        currentQueue[nextIndex],
+        undefined,
+        shuffleQueueRef.current ? { appendSimilar: false } : undefined,
+      );
       return;
     }
 
@@ -357,21 +1331,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     if (nextSong) {
       setCurrentIndex(currentIdx + 1);
-      playTrack(nextSong);
+      playTrackRef.current(nextSong);
     } else if (currentSong) {
-      // Reached the end of queue -> auto-fetch similar songs and continue endlessly!
-      const similar = await fetchSimilarTracks(currentSong);
+      // Data saver keeps the queue finite; only loop what the user already has.
+      const similar = getActiveDataMode() === "low" ? [] : await fetchSimilarTracks(currentSong);
       if (similar.length > 0) {
         const extendedQueue = [...currentQueue, ...similar];
         setQueue(extendedQueue);
         setCurrentIndex(currentQueue.length);
-        playTrack(similar[0]);
+        playTrackRef.current(similar[0]);
       } else {
         // Reshuffle current queue as infinite fallback
         const reshuffled = [...currentQueue].sort(() => Math.random() - 0.5);
         setQueue(reshuffled);
         setCurrentIndex(0);
-        playTrack(reshuffled[0]);
+        playTrackRef.current(reshuffled[0]);
       }
     }
   };
@@ -381,10 +1355,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const initPlayer = () => {
       if (!window.YT || !window.YT.Player) return;
-      if (ytPlayerRef.current) return;
+      if (ytRealRef.current) return;
 
       try {
-        ytPlayerRef.current = new window.YT.Player("yt-audio-player-host", {
+        const created = new window.YT.Player("yt-audio-player-host", {
           height: "100",
           width: "100",
           playerVars: {
@@ -399,16 +1373,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           events: {
             onReady: () => {
               try {
-                if (ytPlayerRef.current) {
-                  ytPlayerRef.current.setVolume(volume * 100);
-                  const rates = ytPlayerRef.current.getAvailablePlaybackRates();
+                if (ytRealRef.current) {
+                  ytRealRef.current.setVolume(volume * 100);
+                  const rates = ytRealRef.current.getAvailablePlaybackRates();
                   if (Array.isArray(rates) && rates.length > 0) {
                     setAvailableRates(rates);
                   }
+                  applyAudioQuality();
                 }
               } catch {}
             },
             onStateChange: (event: { data: number }) => {
+              // Ignore the iframe's events while a downloaded song plays through <audio>.
+              if (ytPlayerRef.current !== ytRealRef.current) return;
               // YT.PlayerState: -1 = unstarted, 0 = ended, 1 = playing, 2 = paused, 3 = buffering, 5 = cued
               if (event.data === 1) {
                 setIsPlaying(true);
@@ -421,6 +1398,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             },
           },
         });
+        ytRealRef.current = created;
+        // Don't steal the active engine if a downloaded song is already playing.
+        if (ytPlayerRef.current !== audioPlayerRef.current) ytPlayerRef.current = created;
       } catch (e) {
         console.error("Error creating YT Player:", e);
       }
@@ -447,6 +1427,46 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Keep the latest handleSongEnd reachable from long-lived listeners.
+  useEffect(() => {
+    handleSongEndRef.current = handleSongEnd;
+  });
+
+  // <audio> engine for downloaded songs (works with no network at all).
+  useEffect(() => {
+    const audio = new Audio();
+    audio.preload = "auto";
+    audioElRef.current = audio;
+    audioPlayerRef.current = createAudioPlayer(audio);
+
+    const active = () => ytPlayerRef.current === audioPlayerRef.current;
+    const onPlay = () => active() && setIsPlaying(true);
+    const onPause = () => active() && !audio.ended && setIsPlaying(false);
+    const onEnded = () => {
+      if (!active()) return;
+      setIsPlaying(false);
+      handleSongEndRef.current();
+    };
+    const onError = () => {
+      if (!active()) return;
+      setIsPlaying(false);
+      setPlaybackError("This downloaded file can't be played. Remove it and download again.");
+    };
+    audio.addEventListener("play", onPlay);
+    audio.addEventListener("pause", onPause);
+    audio.addEventListener("ended", onEnded);
+    audio.addEventListener("error", onError);
+
+    return () => {
+      audio.pause();
+      audio.removeEventListener("play", onPlay);
+      audio.removeEventListener("pause", onPause);
+      audio.removeEventListener("ended", onEnded);
+      audio.removeEventListener("error", onError);
+      if (audioObjectUrlRef.current) URL.revokeObjectURL(audioObjectUrlRef.current);
+    };
+  }, []);
+
   // ── 4. Time tracker (poll getCurrentTime() every 250ms only while playing) ──
   useEffect(() => {
     if (isPlaying) {
@@ -455,8 +1475,27 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           try {
             const time = ytPlayerRef.current.getCurrentTime() || 0;
             const dur = ytPlayerRef.current.getDuration() || currentTrackRef.current?.duration || 0;
-            setCurrentTime(time);
-            setDuration(dur);
+            // Live values live in the external clock: only components that
+            // actually draw progress re-render on this tick.
+            setPlaybackClock({ currentTime: time, duration: dur });
+
+            // Position the play instance will be closed with.
+            if (playCtxRef.current) {
+              const ctx = playCtxRef.current;
+              const delta = time - ctx.lastTickPosition;
+              // A normal 250ms tick advances by a fraction of a second; a seek
+              // (or a resumed tab) produces a jump that must not count as time
+              // genuinely listened to.
+              if (delta > 0 && delta < 2) ctx.listenedSeconds += delta;
+              ctx.lastTickPosition = time;
+              ctx.lastPosition = time;
+              if (dur > 0) ctx.duration = dur;
+            }
+
+            playheadRef.current = time;
+
+            // Queue + position: throttled to one write per ~5 s while playing.
+            persistQueueRef.current(false);
 
             // Persist position every 5s while playing
             if (currentTrackRef.current && typeof window !== "undefined") {
@@ -471,7 +1510,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
           } catch { /* player state transition */ }
         }
-      }, 250);
+      }, PLAYBACK_TICK_MS);
     } else {
       if (timeUpdateInterval.current) {
         clearInterval(timeUpdateInterval.current);
@@ -559,63 +1598,181 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   };
 
   // ── Playback actions ───────────────────────────────────────────────────────
-  const playTrack = async (track: Track, newQueue?: Track[]) => {
-    // Determine and validate videoId
-    let candidateId = track.youtubeId || (isValidVideoId(track.id) ? track.id : undefined);
+  const playTrack = async (
+    track: Track,
+    newQueue?: Track[],
+    options?: PlayTrackOptions,
+  ) => {
+    const isTestTrack = isDownloadTestTrack(track);
+    const localRecord = offlineIdsRef.current.has(track.id) || downloadManager.hasCompleted(track.id);
+    let audioSrc: string | null = null;
+    let audioSrcIsObjectUrl = false;
 
-    if (!isValidVideoId(candidateId)) {
-      console.warn(`[Player] Invalid or missing videoId for song "${track.title}" (id: ${track.id}, youtubeId: ${track.youtubeId}).`);
+    // Prefer real stored bytes. This read works with no network at all.
+    if (localRecord && audioElRef.current && audioPlayerRef.current) {
+      try {
+        const blob = await getOfflineAudio(track.id);
+        if (blob) {
+          audioSrc = URL.createObjectURL(blob);
+          audioSrcIsObjectUrl = true;
+        }
+      } catch {
+        audioSrc = null;
+      }
+    }
+
+    // Bundled test tracks can stream from their local file before download.
+    if (!audioSrc && isTestTrack) {
+      const source = resolveDownloadSource(track);
+      if (source && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+        audioSrc = source.url;
+      }
+    }
+
+    if (!audioSrc && (isTestTrack || localRecord)) {
+      setIsPlaying(false);
+      setPlaybackError(
+        typeof navigator !== "undefined" && navigator.onLine === false
+          ? "You are offline and this song is not downloaded. Reconnect or download it first."
+          : "This download is missing or unreadable. Remove it and download again.",
+      );
       return;
     }
 
-    setCurrentTrack(track);
+    // A streaming videoId is only needed when there is no local audio file.
+    const candidateId = track.youtubeId || (isValidVideoId(track.id) ? track.id : undefined);
+    if (!audioSrc && !isValidVideoId(candidateId)) {
+      console.warn(`[Player] Invalid or missing videoId for song "${track.title}" (id: ${track.id}, youtubeId: ${track.youtubeId}).`);
+      setIsPlaying(false);
+      setPlaybackError("This song has no playable audio source.");
+      return;
+    }
+    setPlaybackError(null);
+
+    // Keep richer metadata for the same song. Downloads views can reconstruct a
+    // reduced Track from IndexedDB; merging prevents artwork from switching
+    // between a YouTube thumbnail and coverUrl for the same playing song.
+    const previous = currentTrackRef.current;
+    const playbackTrack: Track =
+      previous?.id === track.id
+        ? {
+            ...previous,
+            ...track,
+            youtubeId: track.youtubeId ?? previous.youtubeId,
+            coverUrl: track.coverUrl || previous.coverUrl,
+            artistId: track.artistId ?? previous.artistId,
+          }
+        : track;
+
+    // Signal bookkeeping only: closing the previous play and opening this one
+    // changes no playback or queue state.
+    startPlayContext(playbackTrack);
+
+    setCurrentTrack(playbackTrack);
     setCurrentTime(0);
-    setDuration(track.duration || 0);
+    playheadRef.current = 0;
+    cuedTrackIdRef.current = null;
+    setDuration(playbackTrack.duration || 0);
+    setPlaybackClock({
+      currentTime: 0,
+      duration: playbackTrack.duration || 0,
+    });
 
     const activeQueue = newQueue ? [...newQueue] : queueRef.current;
     if (newQueue) {
       const idx = newQueue.findIndex((t) => t.id === track.id);
-      setCurrentIndex(idx !== -1 ? idx : 0);
+      currentIndexRef.current = idx !== -1 ? idx : 0;
+      setCurrentIndex(currentIndexRef.current);
       setQueue(activeQueue);
+      // A plain queue replacement disables the "queue is shuffled" mode;
+      // Shuffle Play opts back in explicitly via shuffleOrder.
+      if (!options?.shuffleOrder) shuffleQueueRef.current = false;
+    } else if (queueRef.current[currentIndexRef.current]?.id !== playbackTrack.id) {
+      // Same queue, different song (e.g. picked from a list): move the index so
+      // next/previous follow the list, not the song that used to play.
+      const existingIdx = queueRef.current.findIndex((t) => t.id === playbackTrack.id);
+      if (existingIdx !== -1) {
+        currentIndexRef.current = existingIdx;
+        setCurrentIndex(existingIdx);
+      }
     }
 
-    // Automatically build Smart Queue: append similar tracks to end of active queue
-    fetchSimilarTracks(track).then((similar) => {
-      if (similar.length > 0) {
-        setQueue((prevQueue) => {
-          const currentIds = new Set(prevQueue.map((t) => t.id));
-          const toAdd = similar.filter((s) => !currentIds.has(s.id));
-          if (toAdd.length === 0) return prevQueue;
-          return [...prevQueue, ...toAdd];
-        });
-      }
-    });
+    // Test fixtures stay isolated from recommendations and repair queues.
+    if (
+      options?.appendSimilar !== false &&
+      getActiveDataMode() !== "low" &&
+      // A Shuffle Play queue stays exactly the randomized playlist; incidental
+      // plays must not append Smart Queue recommendations to it.
+      !shuffleQueueRef.current &&
+      !isTestTrack &&
+      typeof navigator !== "undefined" &&
+      navigator.onLine !== false
+    ) {
+      // Automatically build Smart Queue: append similar tracks to end of active queue
+      fetchSimilarTracks(track).then((similar) => {
+        if (similar.length > 0) {
+          setQueue((prevQueue) => {
+            const currentIds = new Set(prevQueue.map((t) => t.id));
+            const toAdd = similar.filter((s) => !currentIds.has(s.id));
+            if (toAdd.length === 0) return prevQueue;
+            return [...prevQueue, ...toAdd];
+          });
+        }
+      });
+    }
 
     setIsResolving(true);
     try {
-      const player = ytPlayerRef.current;
-      if (player?.loadVideoById) {
-        player.loadVideoById({ videoId: candidateId, startSeconds: 0 });
-        player.playVideo();
+      // Downloaded on this device? Play the stored audio, no network needed.
+      const audioEl = audioElRef.current;
+      if (audioSrc && audioEl && audioPlayerRef.current) {
+        try {
+          ytRealRef.current?.pauseVideo();
+        } catch { /* iframe not ready */ }
+        ytPlayerRef.current = audioPlayerRef.current;
+        if (audioObjectUrlRef.current) URL.revokeObjectURL(audioObjectUrlRef.current);
+        audioObjectUrlRef.current = audioSrcIsObjectUrl ? audioSrc : null;
+        audioEl.src = audioSrc;
+        audioEl.volume = isMuted ? 0 : volume;
+        audioEl.playbackRate = playbackRate;
+        audioPlayerRef.current.playVideo();
         setIsPlaying(true);
+      } else {
+        // Hand control back to the YouTube player (stop any offline audio first).
+        if (audioEl && ytPlayerRef.current === audioPlayerRef.current) {
+          ytPlayerRef.current = ytRealRef.current ?? audioPlayerRef.current;
+          audioEl.pause();
+          audioEl.removeAttribute("src");
+          audioEl.load();
+          if (audioObjectUrlRef.current) {
+            URL.revokeObjectURL(audioObjectUrlRef.current);
+            audioObjectUrlRef.current = null;
+          }
+        }
+        const player = ytPlayerRef.current;
+        if (player?.loadVideoById) {
+          player.loadVideoById({ videoId: candidateId as string, startSeconds: 0 });
+          player.playVideo();
+          // A new load can reset the level, so re-request the saved preference.
+          applyAudioQuality();
+          setIsPlaying(true);
+        } else {
+          setPlaybackError("The player is still loading. Try again in a moment.");
+        }
       }
 
-      // Record in history (best-effort)
-      if (user?.id) {
-        fetch("/api/library", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "record_history", userId: user.id, track }),
-        }).catch(() => {});
+      // Test fixtures never pollute listening history or recommendations.
+      if (!isTestTrack && user?.id) {
+        void postLibrary({ action: "record_history", track: playbackTrack });
       }
 
       // Update recentlyPlayed in localStorage (zero login / local storage safe)
-      if (typeof window !== "undefined") {
+      if (!isTestTrack && typeof window !== "undefined") {
         try {
           const recent: Track[] = JSON.parse(
             localStorage.getItem("recentlyPlayed") || "[]"
           );
-          const updated = [track, ...recent.filter((s) => s.id !== track.id)].slice(0, 6);
+          const updated = [playbackTrack, ...recent.filter((s) => s.id !== playbackTrack.id)].slice(0, 6);
           localStorage.setItem("recentlyPlayed", JSON.stringify(updated));
           // Let the home page refresh its recommendation seeds in the same tab.
           window.dispatchEvent(new Event("storage"));
@@ -623,9 +1780,33 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (err) {
       console.error("Playback error:", err);
+      setIsPlaying(false);
+      setPlaybackError(err instanceof Error ? err.message : "Playback failed. Please retry.");
     } finally {
       setIsResolving(false);
     }
+  };
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      playTrackRef.current = playTrack;
+    });
+  }, [playTrack]);
+
+  // The playlist Shuffle action goes through the same playTrack/queue path as
+  // Play. It only randomizes the queue first and enables the shared shuffle
+  // state so every player control sees the same order.
+  const playShuffledQueue = async (tracks: Track[]) => {
+    if (tracks.length === 0) return;
+    const shuffled = randomizedQueue(tracks);
+    currentIndexRef.current = 0;
+    shuffleQueueRef.current = true;
+    isShuffleRef.current = true;
+    setIsShuffle(true);
+    await playTrack(shuffled[0], shuffled, {
+      appendSimilar: false,
+      shuffleOrder: true,
+    });
   };
 
   const togglePlay = () => {
@@ -635,16 +1816,35 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (isPlaying) {
         player.pauseVideo();
         setIsPlaying(false);
+        // Pausing is a save point, including the exact playhead.
+        persistQueueRef.current(true);
       } else {
         if (savedPosition > 0) {
-          playTrack(currentTrack).then(() => {
-            setTimeout(() => {
-              if (player?.seekTo) {
-                player.seekTo(savedPosition, true);
-                setSavedPosition(0);
-              }
-            }, 500);
-          });
+          const offlineCopy =
+            offlineIdsRef.current.has(currentTrack.id) || downloadManager.hasCompleted(currentTrack.id);
+          if (
+            !offlineCopy &&
+            cuedTrackIdRef.current === currentTrack.id &&
+            ytRealRef.current?.seekTo
+          ) {
+            // Restored song is already cued: resume at the saved playhead.
+            ytRealRef.current.seekTo(savedPosition, true);
+            ytRealRef.current.playVideo();
+            setCurrentTime(savedPosition);
+            setPlaybackClock({ currentTime: savedPosition });
+            setSavedPosition(0);
+            playheadRef.current = savedPosition;
+            setIsPlaying(true);
+          } else {
+            playTrack(currentTrack).then(() => {
+              setTimeout(() => {
+                if (player?.seekTo) {
+                  player.seekTo(savedPosition, true);
+                  setSavedPosition(0);
+                }
+              }, 500);
+            });
+          }
         } else {
           player.playVideo();
           setIsPlaying(true);
@@ -656,23 +1856,48 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   };
 
   const nextTrack = async () => {
-    if (queue.length === 0) return;
-    let nextIdx = isShuffle
-      ? Math.floor(Math.random() * queue.length)
-      : currentIndex + 1;
+    // Advancing while a track is open is a skip (the player decides otherwise
+    // on a natural end, which routes through handleSongEnd instead).
+    closePlay("skip");
+    const currentQueue = queueRef.current;
+    if (currentQueue.length === 0) return;
+    const shuffleActive = isShuffleRef.current;
 
-    if (!isShuffle && nextIdx >= queue.length) {
+    if (shuffleActive && shuffleQueueRef.current) {
+      // Follow the shuffled playlist order rather than re-rolling each press.
+      const queuedIndex = currentIndexRef.current;
+      const fallbackIndex = currentQueue.findIndex(
+        (song) => song.id === currentTrackRef.current?.id,
+      );
+      const startIndex =
+        queuedIndex >= 0 && queuedIndex < currentQueue.length
+          ? queuedIndex
+          : Math.max(0, fallbackIndex);
+      const nextIndex = (startIndex + 1) % currentQueue.length;
+      currentIndexRef.current = nextIndex;
+      setCurrentIndex(nextIndex);
+      playTrack(currentQueue[nextIndex], undefined, { appendSimilar: false });
+      return;
+    }
+
+    let nextIdx = shuffleActive
+      ? Math.floor(Math.random() * currentQueue.length)
+      : currentIndexRef.current + 1;
+
+    if (!shuffleActive && nextIdx >= currentQueue.length) {
       if (isRepeat) {
         nextIdx = 0;
       } else {
-        // Queue exhausted -> auto-fetch similar tracks and keep playing!
+        // Queue exhausted -> auto-fetch similar tracks and keep playing.
+        // Data saver skips that fetch and simply loops the current queue.
         const currentSong = currentTrackRef.current;
-        if (currentSong) {
+        if (currentSong && getActiveDataMode() !== "low") {
           const similar = await fetchSimilarTracks(currentSong);
           if (similar.length > 0) {
             const extendedQueue = [...queueRef.current, ...similar];
             setQueue(extendedQueue);
-            setCurrentIndex(queueRef.current.length);
+            currentIndexRef.current = queueRef.current.length;
+            setCurrentIndex(currentIndexRef.current);
             playTrack(similar[0]);
             return;
           }
@@ -680,15 +1905,39 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         nextIdx = 0; // loop back if completely exhausted
       }
     }
+    currentIndexRef.current = nextIdx;
     setCurrentIndex(nextIdx);
-    playTrack(queue[nextIdx]);
+    playTrack(currentQueue[nextIdx]);
   };
 
   const prevTrack = () => {
-    if (queue.length === 0) return;
-    const prevIdx = currentIndex - 1 < 0 ? queue.length - 1 : currentIndex - 1;
+    // Going back is both a skip and an explicit negative signal.
+    closePlay("skip", true);
+    const currentQueue = queueRef.current;
+    if (currentQueue.length === 0) return;
+    const previousIndex = currentIndexRef.current;
+    if (previousIndex <= 0) {
+      // Already on the first song: restart it from the top, keep the queue.
+      const first = currentQueue[0];
+      if (!first) return;
+      currentIndexRef.current = 0;
+      setCurrentIndex(0);
+      if (currentTrackRef.current?.id !== first.id) {
+        playTrack(first);
+      } else {
+        ytPlayerRef.current?.seekTo?.(0, true);
+        setCurrentTime(0);
+        playheadRef.current = 0;
+        ytPlayerRef.current?.playVideo?.();
+        setIsPlaying(true);
+      }
+      persistQueueRef.current(true);
+      return;
+    }
+    const prevIdx = previousIndex - 1;
+    currentIndexRef.current = prevIdx;
     setCurrentIndex(prevIdx);
-    playTrack(queue[prevIdx]);
+    playTrack(currentQueue[prevIdx]);
   };
 
   const seek = (seconds: number) => {
@@ -696,6 +1945,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (player?.seekTo) {
       player.seekTo(seconds, true);
       setCurrentTime(seconds);
+      setPlaybackClock({ currentTime: seconds });
+      if (playCtxRef.current) {
+        playCtxRef.current.lastPosition = seconds;
+        // Do not credit the jump as listening time.
+        playCtxRef.current.lastTickPosition = seconds;
+        playCtxRef.current.seeked = true;
+      }
     }
   };
 
@@ -731,7 +1987,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const toggleShuffle = () => setIsShuffle((v) => !v);
+  const toggleShuffle = () => {
+    const next = !isShuffleRef.current;
+    isShuffleRef.current = next;
+    // The header/player toggle keeps the classic random-next behaviour; only
+    // the playlist Shuffle action marks the queue itself as shuffled.
+    shuffleQueueRef.current = false;
+    setIsShuffle(next);
+  };
   const toggleRepeat = () => setIsRepeat((v) => !v);
 
   // ── Like / Unlike ──────────────────────────────────────────────────────────
@@ -743,6 +2006,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     // Optimistic UI
     setLikedSongIds(newLikes);
     lsSet("shubhu_liked_ids", JSON.stringify([...newLikes]));
+    // An unlike is a negative signal; a like is a strong positive one.
+    queueActivity({ kind: isLiked ? "unlike" : "like", songId: track.id, track });
 
     // Sync full liked songs array to localStorage
     if (typeof window !== "undefined") {
@@ -830,6 +2095,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   // ── Add track to playlist ──────────────────────────────────────────────────
   const addToPlaylist = async (playlistId: string, track: Track) => {
+    const alreadyAdded = Boolean(
+      playlists.find((pl) => pl.id === playlistId)?.tracks?.some((t) => t.id === track.id)
+    );
     const updated = playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
       const exists = pl.tracks?.some((t) => t.id === track.id);
@@ -839,6 +2107,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setPlaylists(updated);
     lsSet("shubhu_playlists", JSON.stringify(updated));
     lsSet("playlists", JSON.stringify(updated));
+    if (!alreadyAdded) {
+      queueActivity({ kind: "playlist_add", songId: track.id, track });
+    }
 
     if (user?.id) {
       try {
@@ -949,20 +2220,201 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   // ── Save / unsave a YouTube playlist (keyed by id, no duplicates) ─────────
   const toggleSavedPlaylist = (playlist: SavedPlaylist) => {
-    setSavedPlaylists((prev) => {
-      const exists = prev.some((p) => p.id === playlist.id);
-      const updated = exists
-        ? prev.filter((p) => p.id !== playlist.id)
-        : [...prev, {
-            id: playlist.id,
-            title: playlist.title,
-            author: playlist.author,
-            thumbnail: playlist.thumbnail,
-            trackCount: playlist.trackCount,
-          }];
-      lsSet("savedPlaylists", JSON.stringify(updated));
-      return updated;
-    });
+    const exists = savedPlaylists.some((p) => p.id === playlist.id);
+    const entry: SavedPlaylist = {
+      id: playlist.id,
+      title: playlist.title,
+      author: playlist.author,
+      thumbnail: playlist.thumbnail,
+      trackCount: playlist.trackCount,
+    };
+    const updated = exists ? savedPlaylists.filter((p) => p.id !== playlist.id) : [...savedPlaylists, entry];
+    setSavedPlaylists(updated);
+    lsSet("savedPlaylists", JSON.stringify(updated));
+
+    void postLibrary(
+      exists
+        ? { action: "unsave_playlist", savedPlaylistId: playlist.id }
+        : { action: "save_playlist", savedPlaylist: entry },
+    );
+  };
+
+  // ── Save / unsave an album (de-duplicated by album id) ───────────────────
+  const toggleSavedAlbum = (album: SavedAlbum) => {
+    const exists = savedAlbums.some((a) => a.id === album.id);
+    const updated = exists
+      ? savedAlbums.filter((a) => a.id !== album.id)
+      : [
+          ...savedAlbums,
+          {
+            id: album.id,
+            title: album.title,
+            author: album.author,
+            thumbnail: album.thumbnail,
+            trackCount: album.trackCount,
+          },
+        ];
+    setSavedAlbums(updated);
+    lsSet("savedAlbums", JSON.stringify(updated));
+    // Removing an album from the Library also drops the snapshot card from the
+    // owner's public artist page, so no visitor lands on a dead album link.
+    // Best effort: guests and accounts without a page simply get a 403/404.
+    if (exists) void removeArtistPageItem("albums", album.id);
+  };
+
+  // ── Follow / unfollow an artist (de-duplicated by browseId) ───────────────
+  const toggleFollowArtist = (artist: FollowedArtist) => {
+    if (!artist.browseId) return;
+    const exists = followedArtists.some((a) => a.browseId === artist.browseId);
+    const entry: FollowedArtist = { browseId: artist.browseId, name: artist.name, thumbnail: artist.thumbnail };
+    const updated = exists
+      ? followedArtists.filter((a) => a.browseId !== artist.browseId)
+      : [...followedArtists, entry];
+    setFollowedArtists(updated);
+    lsSet("shubhu_followed_artists", JSON.stringify(updated));
+
+    void postLibrary(
+      exists
+        ? { action: "unfollow_artist", browseId: artist.browseId }
+        : { action: "follow_artist", artist: entry },
+    );
+  };
+
+  // ── Downloads (mobile only) ───────────────────────────────────────────────
+  // The manager streams and stores real bytes; this context keeps the synced
+  // Downloads list in step with whatever is actually on this device.
+  const downloadsAvailable = () =>
+    MOBILE_DOWNLOADS_ENABLED &&
+    (typeof window === "undefined" || !window.matchMedia?.("(min-width: 640px)").matches);
+
+  const downloadTracks = async (
+    tracks: Track[],
+    group?: DownloadGroupInfo,
+  ): Promise<EnqueueResult> => {
+    if (!downloadsAvailable()) {
+      return {
+        added: [],
+        duplicates: [],
+        unavailable: tracks.map((track) => track.id),
+        batchId: "mobile-only",
+      };
+    }
+    if (group) {
+      await downloadCollections.registerGroup(group, tracks);
+    }
+    return downloadManager.enqueue(tracks, group);
+  };
+
+  const downloadTrack = async (track: Track, group?: DownloadGroupInfo): Promise<AuthResult> => {
+    if (!downloadsAvailable()) {
+      return { ok: false, error: "Downloads are available in the mobile app only." };
+    }
+    if (!resolveDownloadSource(track)) {
+      return { ok: false, error: "This song has no legal download source available." };
+    }
+    if (group) {
+      await downloadCollections.registerGroup(group, [track]);
+    }
+    const result = await downloadManager.enqueue([track], group);
+    if (result.unavailable.length > 0) {
+      return { ok: false, error: "This song has no legal download source available." };
+    }
+    return { ok: true };
+  };
+
+  const retryDownload = (id: string) => downloadManager.retry(id);
+  const cancelDownload = (id: string) => downloadManager.cancel(id);
+  const clearFinishedDownloads = () => downloadManager.clearFinished();
+  const clearPlaybackError = () => setPlaybackError(null);
+  const hideDownloadTestPlaylist = () => {
+    lsSet(DOWNLOAD_TEST_PLAYLIST_HIDE_KEY, "1");
+    setDownloadTestPlaylistVisible(false);
+  };
+
+  const removeDownload = async (track: Track) => {
+    const id = track.id;
+    try {
+      await downloadManager.remove(id);
+      return;
+    } catch {
+      // Fall through to a local-only cleanup so the UI never gets stuck.
+    }
+    await downloadCollections.purgeTrack(id);
+    offlineIdsRef.current = new Set([...offlineIdsRef.current].filter((item) => item !== id));
+    setOfflineIds(new Set(offlineIdsRef.current));
+    const next = downloadsRef.current.filter((item) => item.id !== id);
+    downloadsRef.current = next;
+    setDownloads(next);
+    lsSet("shubhu_downloads", JSON.stringify(next));
+    const pending = lsGetJSON<Track[]>("shubhu_download_pending", []);
+    lsSet("shubhu_download_pending", JSON.stringify(pending.filter((item) => item.id !== id)));
+    await postLibrary({ action: "remove_download", trackId: id });
+  };
+
+  /** Remove a reference only. The shared Blob stays available to other collections. */
+  const removeTrackFromDownloadCollection = async (collectionId: string, trackId: string) => {
+    await downloadCollections.removeFromCollection(collectionId, trackId);
+  };
+
+  /** Explicit permanent delete; kept separate from membership removal. */
+  const deleteDownloadedAudio = async (track: Track) => {
+    await removeDownload(track);
+  };
+
+  // ── Accounts (email + 4-digit PIN) ─────────────────────────────────────────
+  const authRequest = async (action: "signup" | "signin", email: string, pin: string): Promise<AuthResult> => {
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, email, pin, guestId: lsGet("shubhu_device_id") }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.user) return { ok: false, error: data.error || "Could not sign in. Please try again." };
+      // The user.id change triggers a pull, which first uploads this device's
+      // local-only data to the account, then loads the account's library.
+      setUser(data.user);
+      lsSet("shubhu_user", JSON.stringify(data.user));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Can't reach the server. Check your connection." };
+    }
+  };
+
+  const signIn = (email: string, pin: string) => authRequest("signin", email, pin);
+  const signUp = (email: string, pin: string) => authRequest("signup", email, pin);
+
+  const signOut = async () => {
+    try {
+      await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "signout" }),
+      });
+    } catch {}
+
+    // Leave nothing of the account on this device: library caches, downloaded
+    // audio, and the identity itself. A fresh guest id starts clean.
+    resetLibraryState();
+    await clearOfflineAudio().catch(() => {});
+    await downloadCollections.clear();
+    downloadManager.reset();
+    offlineIdsRef.current = new Set();
+    setOfflineIds(new Set());
+    lsSet("shubhu_download_pending", "[]");
+    lsSet("shubhu_user", "null");
+
+    const guestId = "device_" + Math.random().toString(36).substring(2, 10);
+    lsSet("shubhu_device_id", guestId);
+    setUser(null);
+    userIdRef.current = null;
+    try {
+      const data = await (await fetch(`/api/user?id=${guestId}`)).json();
+      if (data.user) {
+        setUser(data.user);
+        lsSet("shubhu_user", JSON.stringify(data.user));
+      }
+    } catch {}
   };
 
   const playNext = (track: Track) => {
@@ -992,17 +2444,110 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setCurrentIndex(nextIndex);
   };
 
+  const moveQueueItem = (from: number, to: number) => {
+    const current = queueRef.current;
+    if (
+      from === to ||
+      from < 0 ||
+      to < 0 ||
+      from >= current.length ||
+      to >= current.length
+    ) {
+      return;
+    }
+
+    const nextQueue = [...current];
+    const [moved] = nextQueue.splice(from, 1);
+    nextQueue.splice(to, 0, moved);
+
+    // Keep the index on the same song so Next/Previous follow the new order.
+    let nextIndex = currentIndexRef.current;
+    if (from === nextIndex) nextIndex = to;
+    else if (from < nextIndex && to >= nextIndex) nextIndex -= 1;
+    else if (from > nextIndex && to <= nextIndex) nextIndex += 1;
+
+    queueRef.current = nextQueue;
+    currentIndexRef.current = nextIndex;
+    setQueue(nextQueue);
+    setCurrentIndex(nextIndex);
+  };
+
   const setAppQueue = (newQueue: Track[]) => {
-    // Only queue songs with valid videoId
+    // Keep normal YouTube tracks plus anything playable from this device.
     const validTracks = newQueue.filter((t) => {
-      const valid = isValidVideoId(t.youtubeId) || isValidVideoId(t.id);
+      const valid =
+        isValidVideoId(t.youtubeId) ||
+        isValidVideoId(t.id) ||
+        isDownloadTestTrack(t) ||
+        downloadManager.hasCompleted(t.id);
       if (!valid) {
         console.warn(`[Queue] Skipping invalid track "${t.title}" (id: ${t.id}, youtubeId: ${t.youtubeId})`);
       }
       return valid;
     });
+    shuffleQueueRef.current = false;
     setQueue(validTracks);
+
+    // Reordering the queue must not silently change which track is "current".
+    // Keep the index pointing at the playing track so Next/Previous stay sane.
+    if (currentTrack) {
+      const playingIndex = validTracks.findIndex((track) => track.id === currentTrack.id);
+      if (playingIndex !== -1 && playingIndex !== currentIndexRef.current) {
+        currentIndexRef.current = playingIndex;
+        setCurrentIndex(playingIndex);
+      }
+    }
   };
+
+  // ── Lock screen / notification / headset controls (Media Session API) ─────
+  // Handlers are registered once and call the latest actions through a ref.
+  const mediaActionsRef = useRef({ isPlaying, togglePlay, nextTrack, prevTrack, seek });
+  useEffect(() => {
+    mediaActionsRef.current = { isPlaying, togglePlay, nextTrack, prevTrack, seek };
+  });
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    const session = navigator.mediaSession;
+    const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+      ["play", () => !mediaActionsRef.current.isPlaying && mediaActionsRef.current.togglePlay()],
+      ["pause", () => mediaActionsRef.current.isPlaying && mediaActionsRef.current.togglePlay()],
+      ["previoustrack", () => mediaActionsRef.current.prevTrack()],
+      ["nexttrack", () => mediaActionsRef.current.nextTrack()],
+      ["seekto", (details) => typeof details.seekTime === "number" && mediaActionsRef.current.seek(details.seekTime)],
+    ];
+    for (const [action, handler] of handlers) {
+      try {
+        session.setActionHandler(action, handler);
+      } catch {
+        /* action not supported on this browser */
+      }
+    }
+    return () => {
+      for (const [action] of handlers) {
+        try {
+          session.setActionHandler(action, null);
+        } catch {}
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    navigator.mediaSession.metadata = currentTrack
+      ? new MediaMetadata({
+          title: currentTrack.title,
+          artist: currentTrack.artist,
+          album: currentTrack.album || "",
+          artwork: currentTrack.coverUrl ? [{ src: currentTrack.coverUrl, sizes: "512x512" }] : [],
+        })
+      : null;
+  }, [currentTrack]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    navigator.mediaSession.playbackState = currentTrack ? (isPlaying ? "playing" : "paused") : "none";
+  }, [isPlaying, currentTrack]);
 
   return (
     <PlayerContext.Provider
@@ -1010,15 +2555,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         currentTrack, isPlaying, queue, currentIndex,
         currentTime, duration, volume, isMuted,
         isShuffle, isRepeat, isResolving,
-        user, likedSongIds, playlists, savedPlaylists,
-        mobileExpanded, playbackRate, availableRates,
+        user, likedSongIds, playlists, savedPlaylists, savedAlbums,
+        followedArtists, theme, mobileExpanded, playbackRate, availableRates,
         sleepEndsAt, sleepRemainingSeconds, sleepAtEndOfSong, sleepTimerNotice,
-        setPlaybackRate, setMobileExpanded, setAppQueue, playNext,
-        playTrack, togglePlay, nextTrack, prevTrack,
+        crossfade, setCrossfade,
+        setPlaybackRate, setMobileExpanded, setAppQueue, moveQueueItem, playNext,
+        playTrack, playShuffledQueue, togglePlay, nextTrack, prevTrack,
         seek, setVolume, toggleMute, toggleShuffle, toggleRepeat,
         selectSleepTimer, cancelSleepTimer,
         toggleLike, updateUser, refreshLibrary, createPlaylist, addToPlaylist,
         updatePlaylist, deletePlaylist, removeFromPlaylist, toggleSavedPlaylist,
+        toggleSavedAlbum, toggleFollowArtist, setTheme,
+        downloads, offlineIds, downloadProgress, downloadJobs, downloadRecords,
+        downloadCollections: downloadCollectionsState,
+        downloadBatches, downloadOnline, playbackError, clearPlaybackError,
+        downloadTestPlaylist: DOWNLOAD_TEST_PLAYLIST,
+        downloadTestPlaylistVisible, hideDownloadTestPlaylist,
+        downloadTrack, downloadTracks, retryDownload, cancelDownload,
+        clearFinishedDownloads, removeTrackFromDownloadCollection,
+        deleteDownloadedAudio, removeDownload,
+        signIn, signUp, signOut,
       }}
     >
       {children}

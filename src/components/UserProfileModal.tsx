@@ -1,22 +1,15 @@
 "use client";
 
 import React, { useState } from "react";
-import { X, Check, Sparkles, User } from "lucide-react";
+import { X, Check, Sparkles } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { AVATAR_OPTIONS } from "@/lib/avatars";
+import { AccountSection } from "@/components/AccountSection";
 
 interface UserProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
-
-const AVATAR_OPTIONS = [
-  "https://api.dicebear.com/7.x/bottts/svg?seed=music1",
-  "https://api.dicebear.com/7.x/bottts/svg?seed=rock2",
-  "https://api.dicebear.com/7.x/bottts/svg?seed=jazz3",
-  "https://api.dicebear.com/7.x/bottts/svg?seed=lofi4",
-  "https://api.dicebear.com/7.x/bottts/svg?seed=techno5",
-  "https://api.dicebear.com/7.x/bottts/svg?seed=hiphop6",
-];
 
 export function UserProfileModal({ isOpen, onClose }: UserProfileModalProps) {
   const { user, updateUser } = usePlayer();
@@ -53,8 +46,12 @@ export function UserProfileModal({ isOpen, onClose }: UserProfileModalProps) {
           </div>
           <div>
             <h2 className="text-lg font-bold text-white">Your Profile</h2>
-            <p className="text-xs text-neutral-400">Zero-login device identity</p>
+            <p className="text-xs text-neutral-400">{user?.email ? "Synced account" : "Guest on this device"}</p>
           </div>
+        </div>
+
+        <div className="mb-6">
+          <AccountSection />
         </div>
 
         <form onSubmit={handleSave} className="space-y-6">
@@ -90,19 +87,20 @@ export function UserProfileModal({ isOpen, onClose }: UserProfileModalProps) {
               onChange={(e) => setUsername(e.target.value)}
               placeholder="e.g. Dilip or BeatMaker"
               required
-              className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500 transition-colors"
+              className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-4 py-2.5 text-sm text-white focus:border-emerald-500 transition-colors"
             />
           </div>
 
-          {/* Device ID information */}
-          <div className="p-3 bg-neutral-950/60 rounded-lg border border-neutral-850 text-xs">
-            <p className="text-neutral-500 font-mono">
-              Device ID: <span className="text-neutral-300 font-semibold">{user?.id}</span>
-            </p>
-            <p className="text-[11px] text-neutral-500 mt-1">
-              Your playlists, likes, and settings are automatically synced to this ID without passwords.
-            </p>
-          </div>
+          {!user?.email && (
+            <div className="p-3 bg-neutral-950/60 rounded-lg border border-neutral-850 text-xs">
+              <p className="text-neutral-500 font-mono">
+                Device ID: <span className="text-neutral-300 font-semibold">{user?.id}</span>
+              </p>
+              <p className="text-[11px] text-neutral-500 mt-1">
+                As a guest, your library is tied to this device only.
+              </p>
+            </div>
+          )}
 
           <div className="flex justify-end gap-3 pt-2">
             <button
@@ -114,7 +112,7 @@ export function UserProfileModal({ isOpen, onClose }: UserProfileModalProps) {
             </button>
             <button
               type="submit"
-              className="px-6 py-2 bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-sm rounded-full transition-all cursor-pointer flex items-center gap-1.5 shadow-lg shadow-emerald-500/20"
+              className="px-6 py-2 bg-emerald-500 hover:bg-[var(--theme-accent-strong)] text-black font-semibold text-sm rounded-full transition-all cursor-pointer flex items-center gap-1.5 shadow-lg shadow-emerald-500/20"
             >
               {saved ? (
                 <>

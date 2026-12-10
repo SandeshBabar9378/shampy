@@ -1,4 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isCommunityPlaylist } from "@/lib/playlistUtils";
+import {
+  fitArtworkUrlToMode,
+  getYouTubeThumbnailUrl,
+  getDefaultArtworkFallbackUrl,
+} from "@/lib/artwork";
+import type { DataMode } from "@/lib/dataMode";
+import { query } from "@/lib/db";
+import { ARTIST_SEARCH_INLINE_LIMIT } from "@/lib/artistPageContent";
 
 interface FormattedSearchResult {
   videoId: string;
@@ -7,6 +16,7 @@ interface FormattedSearchResult {
   album: string;
   thumbnail: string;
   duration: number;
+  artistId?: string;
 }
 
 interface FormattedPlaylist {
@@ -14,6 +24,7 @@ interface FormattedPlaylist {
   title: string;
   author: string;
   thumbnail: string;
+  isCommunity?: boolean;
 }
 
 interface FormattedArtist {
@@ -87,12 +98,50 @@ interface MusicShelfRenderer {
 type JsonObject = Record<string, unknown>;
 
 const SEARCH_URL = "https://music.youtube.com/youtubei/v1/search";
+
+/**
+ * Public artist pages that match the query. These are our own rows, so a page
+ * stays discoverable even when the catalogue has never heard of it.
+ */
+async function loadArtistPages(q: string): Promise<{ slug: string; displayName: string; coverUrl: string | null }[]> {
+  const trimmed = q.trim();
+  if (trimmed.length < 2) return [];
+  try {
+    const rows = await query<{ slug: string; display_name: string; cover_url: string | null }>(
+      `SELECT slug, display_name, cover_url
+         FROM user_artist_pages
+        WHERE strpos(lower(display_name), lower($1)) > 0
+           OR strpos(lower(slug), lower($1)) > 0
+        ORDER BY (lower(slug) = lower($1)) DESC,
+                 (left(lower(display_name), length($1)) = lower($1)) DESC,
+                 updated_at DESC
+        LIMIT $2`,
+      [trimmed, ARTIST_SEARCH_INLINE_LIMIT],
+    );
+    return rows.map((row) => ({ slug: row.slug, displayName: row.display_name, coverUrl: row.cover_url }));
+  } catch (err) {
+    console.error("API /search artist pages error:", err);
+    return [];
+  }
+}
 const MAX_RESULTS = 50;
+
+function fitResultThumbnails<T extends { thumbnail: string }>(
+  items: T[],
+  mode: DataMode,
+): T[] {
+  if (mode === "high") return items;
+  return items.map((item) => ({
+    ...item,
+    thumbnail: fitArtworkUrlToMode(item.thumbnail, mode),
+  }));
+}
 
 // Metrolist (innertube/src/main/kotlin/com/metrolist/innertube/YouTube.kt)
 // SearchFilter constants.
 const SONG_FILTER_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
-const PLAYLIST_FILTER_PARAMS = "EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ%3D";
+const PLAYLIST_FILTER_PARAMS = "EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ%3D"; // featured playlists
+const COMMUNITY_PLAYLIST_FILTER_PARAMS = "EgeKAQQoAEABahIQBRADEAQQCRAKEBUQDhAQEBE%3D"; // community playlists
 const ARTIST_FILTER_PARAMS = "EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D";
 const ALBUM_FILTER_PARAMS = "EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D";
 
@@ -263,21 +312,25 @@ function parseResponsiveItem(value: unknown): FormattedSearchResult | null {
   const artist = metadata[0] || "";
   const album = metadata[1] || "";
 
+  // Extract the artist's channel browseId from subtitle runs (UC… or FEmusic…)
+  const artistId = subtitleRuns.find((run) => {
+    const bId = asString(run?.navigationEndpoint?.browseEndpoint?.browseId);
+    return bId.startsWith("UC") || bId.startsWith("FEmusic");
+  })?.navigationEndpoint?.browseEndpoint?.browseId;
+
   const thumbnails = asArray(
     item.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails,
   ) as { url?: string }[];
-  const thumbnail =
-    asString(thumbnails[thumbnails.length - 1]?.url) || asString(thumbnails[0]?.url);
+  const thumbnail = getYouTubeThumbnailUrl(thumbnails, videoId);
 
   return {
     videoId,
     title,
     artist: artist || "Unknown Artist",
     album,
-    thumbnail:
-      thumbnail ||
-      "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&auto=format",
+    thumbnail: thumbnail || getDefaultArtworkFallbackUrl(),
     duration: parseDuration(durationText),
+    artistId,
   };
 }
 
@@ -313,8 +366,7 @@ function parseCardShelf(value: unknown): FormattedSearchResult | null {
   const thumbnails = asArray(
     card.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails,
   ) as { url?: string }[];
-  const thumbnail =
-    asString(thumbnails[thumbnails.length - 1]?.url) || asString(thumbnails[0]?.url);
+  const thumbnail = getYouTubeThumbnailUrl(thumbnails, videoId);
 
   return {
     videoId,
@@ -379,8 +431,7 @@ function parseBrowseFields(value: unknown): BrowseFields | null {
   const thumbnails = asArray(
     item.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails,
   ) as { url?: string }[];
-  const thumbnail =
-    asString(thumbnails[thumbnails.length - 1]?.url) || asString(thumbnails[0]?.url);
+  const thumbnail = getYouTubeThumbnailUrl(thumbnails);
 
   if (!browseId || !title) return null;
 
@@ -390,11 +441,13 @@ function parseBrowseFields(value: unknown): BrowseFields | null {
 function parsePlaylistItem(value: unknown): FormattedPlaylist | null {
   const fields = parseBrowseFields(value);
   if (!fields) return null;
+  const author = fields.metadata[0] || "";
   return {
     browseId: fields.browseId,
     title: fields.title,
-    author: fields.metadata[0] || "",
+    author,
     thumbnail: fields.thumbnail,
+    isCommunity: isCommunityPlaylist(author),
   };
 }
 
@@ -521,9 +574,15 @@ function topResultOf(data: unknown): FormattedSearchResult | null {
 
 export async function GET(req: NextRequest) {
   let q = "";
+  let mode: DataMode = "high";
+  let songLimit = MAX_RESULTS;
   try {
     const { searchParams } = new URL(req.url);
     q = searchParams.get("q") || "";
+    mode = searchParams.get("mode") === "low" ? "low" : "high";
+    const rawLimit = Number(searchParams.get("limit"));
+    const requested = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : MAX_RESULTS;
+    songLimit = Math.min(mode === "low" ? 25 : MAX_RESULTS, Math.max(1, requested));
   } catch (e: unknown) {
     if (
       typeof e === "object" &&
@@ -537,19 +596,21 @@ export async function GET(req: NextRequest) {
 
   try {
     if (!q.trim()) {
-      return NextResponse.json({ tracks: [], playlists: [], artists: [], albums: [], topResult: null });
+      return NextResponse.json({ tracks: [], playlists: [], artists: [], albums: [], artistPages: [], topResult: null });
     }
 
     const results: FormattedSearchResult[] = [];
+    const entityLimit = mode === "low" ? 10 : 20;
     let shelves = 0;
     let continuation: string | null = null;
 
     // Use the Songs filter so the response is a full songs list, not a mixed short list.
     // Playlist/artist/album filters are the exact SearchFilter params from Metrolist's
     // innertube/src/main/kotlin/com/metrolist/innertube/YouTube.kt.
-    const [filtered, playlistData, artistData, albumData, unfilteredData] = await Promise.all([
+    const [filtered, playlistData, communityPlaylistData, artistData, albumData, unfilteredData] = await Promise.all([
       requestSearch({ query: q, params: SONG_FILTER_PARAMS }),
       requestSearch({ query: q, params: PLAYLIST_FILTER_PARAMS }),
+      requestSearch({ query: q, params: COMMUNITY_PLAYLIST_FILTER_PARAMS }),
       requestSearch({ query: q, params: ARTIST_FILTER_PARAMS }),
       requestSearch({ query: q, params: ALBUM_FILTER_PARAMS }),
       requestSearch({ query: q }),
@@ -587,30 +648,46 @@ export async function GET(req: NextRequest) {
         seen.add(item.videoId);
         return true;
       })
-      .slice(0, MAX_RESULTS);
+      .slice(0, songLimit);
 
-    const playlists = playlistData
-      ? parseBrowseList(playlistData, parsePlaylistItem, 20)
+    const officialPlaylists = playlistData
+      ? parseBrowseList(playlistData, parsePlaylistItem, entityLimit)
       : [];
-    const artists = artistData ? parseBrowseList(artistData, parseArtistItem, 20) : [];
-    const albums = albumData ? parseBrowseList(albumData, parseAlbumItem, 20) : [];
+    const communityPlaylists = communityPlaylistData
+      ? parseBrowseList(communityPlaylistData, parsePlaylistItem, entityLimit)
+      : [];
+
+    // Combine official and community playlists without duplicate browseIds
+    const playlistSeen = new Set<string>();
+    const playlists: FormattedPlaylist[] = [];
+    for (const p of [...officialPlaylists, ...communityPlaylists]) {
+      if (!p.browseId || playlistSeen.has(p.browseId)) continue;
+      playlistSeen.add(p.browseId);
+      playlists.push(p);
+    }
+    const artists = artistData ? parseBrowseList(artistData, parseArtistItem, entityLimit) : [];
+    const albums = albumData ? parseBrowseList(albumData, parseAlbumItem, entityLimit) : [];
     const topResult = unfilteredData ? topResultOf(unfilteredData) : null;
+    const artistPages = await loadArtistPages(q);
 
     console.log(
       `[api/search] query="${q}" shelves=${shelves} songsParsed=${results.length} songsReturned=${deduplicated.length} playlists=${playlists.length} artists=${artists.length} albums=${albums.length}`,
     );
 
     return NextResponse.json({
-      tracks: deduplicated,
-      playlists,
-      artists,
-      albums,
-      topResult,
+      tracks: fitResultThumbnails(deduplicated, mode),
+      playlists: fitResultThumbnails(playlists, mode),
+      artists: fitResultThumbnails(artists, mode),
+      albums: fitResultThumbnails(albums, mode),
+      artistPages,
+      topResult: topResult
+        ? { ...topResult, thumbnail: fitArtworkUrlToMode(topResult.thumbnail, mode) }
+        : null,
     });
   } catch (error) {
     console.error("API /search error:", error);
     return NextResponse.json(
-      { tracks: [], playlists: [], artists: [], albums: [], topResult: null },
+      { tracks: [], playlists: [], artists: [], albums: [], artistPages: [], topResult: null },
       { status: 500 },
     );
   }

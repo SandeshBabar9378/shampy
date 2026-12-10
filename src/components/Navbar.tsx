@@ -1,74 +1,220 @@
 "use client";
 
-import React from "react";
-import { Search, Settings, Music2 } from "lucide-react";
-import Link from "next/link";
+import React, { useEffect, useRef, useState } from "react";
+import { Search, Settings } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { usePlayer } from "@/context/PlayerContext";
+import { useAppShell } from "@/context/AppShellContext";
+import { useSearchSuggestions } from "@/hooks/useSearchSuggestions";
+import {
+  SearchSuggestions,
+  getSearchSuggestionsListboxId,
+} from "./SearchSuggestions";
+import { ShubhuBrand, ShubhuLogo } from "./ShubhuLogo";
 
 interface NavbarProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  onSearchSubmit: (q?: string) => void;
   showSearch: boolean;
   onOpenProfile: () => void;
-  onOpenSettings?: () => void;
+  onOpenSearch: () => void;
+  /** Phone Home renders its own header over the night-sky backdrop. */
+  hideMobile?: boolean;
 }
 
-export function Navbar({ searchQuery, onSearchChange, showSearch, onOpenProfile, onOpenSettings }: NavbarProps) {
+export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch, onOpenProfile, onOpenSearch, hideMobile = false }: NavbarProps) {
   const { user } = usePlayer();
+  const { sidebarCollapsed, currentView } = useAppShell();
+  const router = useRouter();
+  const mobileSearchRef = useRef<HTMLInputElement | null>(null);
+  const desktopSearchRef = useRef<HTMLInputElement | null>(null);
+
+  const { items: suggestions, loading: suggestionsLoading } = useSearchSuggestions(searchQuery);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+
+  // Pick the variant from the viewport rather than rendering two panels. This
+  // only runs after mount, so the server markup stays deterministic.
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 639px)");
+    const sync = () => setIsMobileViewport(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  const closeSuggestions = () => {
+    setSuggestionsOpen(false);
+    setActiveIndex(-1);
+  };
+
+  const handleQueryChange = (value: string) => {
+    onSearchChange(value);
+    if (value.trim().length >= 2) {
+      setSuggestionsOpen(true);
+      setActiveIndex(-1);
+    } else {
+      closeSuggestions();
+    }
+  };
+
+  const handleFocus = () => {
+    if (searchQuery.trim().length >= 2) {
+      setSuggestionsOpen(true);
+      setActiveIndex(-1);
+    }
+  };
+
+  const handleSuggestionSelect = (item: { title: string }) => {
+    // Google-style: a suggestion is a query, not a shortcut. It replaces the
+    // typed text and runs a normal search, so the user sees results and
+    // decides what to play instead of being sent straight to playback.
+    closeSuggestions();
+    onSearchSubmit(item.title);
+  };
+
+  const handleSubmitFromSuggestions = () => {
+    closeSuggestions();
+    if (searchQuery.trim()) onSearchSubmit(searchQuery);
+  };
+
+  const canSuggest = searchQuery.trim().length >= 2;
+  const suggestionsVisible =
+    canSuggest && suggestionsOpen && (suggestions.length > 0 || suggestionsLoading);
+  const listboxId = getSearchSuggestionsListboxId();
+
+  // Focus the phone field without letting the browser scroll the shell under
+  // the sticky header, so opening the keyboard does not shift the layout.
+  useEffect(() => {
+    if (!showSearch || window.matchMedia("(min-width: 640px)").matches) return;
+    const frame = requestAnimationFrame(() => {
+      const input = mobileSearchRef.current;
+      if (input && document.activeElement !== input) input.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [showSearch]);
 
   const handleSearchSubmit = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    // Search is handled reactively through onSearchChange
+    e?.preventDefault();
+    // Submit always dismisses suggestions, whether it came from Enter, the
+    // mobile submit button, or the form's implicit submission.
+    closeSuggestions();
+    onSearchSubmit(searchQuery);
   };
 
   return (
-    <header className="h-16 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-20 bg-neutral-950/80 backdrop-blur-md border-b border-neutral-900/40">
+    <header className={`shubhu-app-header ${hideMobile ? "hidden sm:flex" : "flex"} h-16 px-4 sm:px-6 items-center justify-between sticky top-0 z-20 backdrop-blur-xl border-b`}>
       {/* Mobile: Top left Shubhu logo icon */}
       <div className="sm:hidden flex items-center gap-2 shrink-0">
-        <div className="w-8 h-8 bg-emerald-500 rounded-full flex items-center justify-center text-black shadow-lg shrink-0">
-          <Music2 className="w-4 h-4 fill-black" />
-        </div>
+        <ShubhuLogo className="w-8 h-8" />
         {!showSearch && (
-          <span className="font-bold text-white text-lg tracking-tight">Shubhu</span>
+          <span className="font-display font-bold text-white text-lg tracking-tight">Shubhu</span>
         )}
       </div>
 
-      {/* Desktop Search bar */}
-      <div className="hidden sm:flex flex-1 max-w-md">
-        <div className="relative w-full">
+      {/* Desktop brand lives in the header only while the sidebar is collapsed.
+          It leaves the flow entirely while expanded: no faded-out copy is left
+          behind for the phone scanner to mistake for a blank image frame. */}
+      {sidebarCollapsed && (
+        <div aria-hidden="true" className="hidden sm:flex shrink-0 items-center">
+          <ShubhuBrand />
+        </div>
+      )}
+
+      {/* Desktop Search bar — width is capped in CSS so it can shrink before
+          it ever reaches the profile controls on narrow laptops. */}
+      <form onSubmit={handleSearchSubmit} className="hidden sm:flex flex-1 min-w-0 mx-3 lg:mx-6">
+        <div className="shubhu-desktop-search relative min-w-0 flex-1">
           <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            type="text"
+            id="global-search"
+            ref={desktopSearchRef}
+            type="search"
             value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="What do you want to play?"
-            className="w-full bg-neutral-900 text-white placeholder-neutral-500 pl-10 pr-4 py-2 rounded-full text-sm border border-transparent focus:border-neutral-700 focus:outline-none focus:bg-neutral-800 transition-all"
+            onChange={(e) => handleQueryChange(e.target.value)}
+            onFocus={handleFocus}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !suggestionsVisible) {
+                e.preventDefault();
+                onSearchSubmit(e.currentTarget.value);
+              }
+            }}
+            placeholder="Search songs, artists, albums…"
+            aria-label="Search songs, artists, albums"
+            role="combobox"
+            aria-expanded={suggestionsVisible}
+            aria-controls={listboxId}
+            aria-autocomplete="list"
+            aria-activedescendant={
+              activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined
+            }
+            className="w-full rounded-full border border-white/[0.07] bg-white/[0.035] py-2.5 pl-10 pr-4 text-sm text-white placeholder-neutral-400 shadow-inner transition-all hover:border-white/[0.12] focus:border-emerald-500/50 focus:bg-white/[0.06]"
+            autoComplete="off"
+            enterKeyHint="search"
+            name="global-search"
           />
         </div>
-      </div>
+      </form>
 
       {/* Mobile search bar: takes full width between logo and search button */}
       {showSearch && (
         <form onSubmit={handleSearchSubmit} className="sm:hidden flex-1 mx-2">
           <div className="relative w-full">
             <input
-              type="text"
+              ref={mobileSearchRef}
+              type="search"
               value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
+              onChange={(e) => handleQueryChange(e.target.value)}
+              onFocus={handleFocus}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !suggestionsVisible) {
+                  e.preventDefault();
+                  onSearchSubmit(e.currentTarget.value);
+                }
+              }}
               placeholder="Search songs, artists, albums…"
-              className="w-full bg-neutral-900 text-white placeholder-neutral-500 pl-3 pr-3 py-2 rounded-full text-sm border border-transparent focus:border-neutral-700 focus:outline-none focus:bg-neutral-800 transition-all"
-              autoFocus
+              aria-label="Search songs, artists, albums"
+              role="combobox"
+              aria-expanded={suggestionsVisible}
+              aria-controls={listboxId}
+              aria-autocomplete="list"
+              aria-activedescendant={
+                activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined
+              }
+              className="shubhu-mobile-search-input w-full py-2 pl-3.5 pr-3 text-sm rounded-full"
+              autoComplete="off"
+              enterKeyHint="search"
+              name="global-search-mobile"
             />
           </div>
         </form>
       )}
 
+      {/* Shared suggestion panel. Rendered in a portal, only for the search
+          input that is actually visible at this viewport. */}
+      {(isMobileViewport ? showSearch : true) && (
+        <SearchSuggestions
+          items={suggestions}
+          loading={suggestionsLoading}
+          onSelect={handleSuggestionSelect}
+          onSubmit={handleSubmitFromSuggestions}
+          variant={isMobileViewport ? "mobile" : "desktop"}
+          activeIndex={activeIndex}
+          onActiveIndexChange={setActiveIndex}
+          open={suggestionsOpen}
+          onClose={closeSuggestions}
+          anchorRef={isMobileViewport ? mobileSearchRef : desktopSearchRef}
+        />
+      )}
+
       {/* Right controls */}
-      <div className="flex items-center gap-2.5 ml-1 sm:ml-4 shrink-0">
+      <div className="flex items-center gap-2.5 ml-1 sm:ml-4 sm:mr-2 shrink-0">
         {/* Desktop: avatar + username button */}
         <button
           onClick={onOpenProfile}
-          className="hidden sm:flex items-center gap-2.5 bg-black/60 hover:bg-neutral-900 border border-neutral-800/80 pl-2 pr-3 py-1.5 rounded-full transition-colors group cursor-pointer"
+          className="group hidden cursor-pointer items-center gap-2.5 rounded-full border border-white/[0.07] bg-white/[0.03] py-1 pl-1 pr-3 transition-colors hover:border-white/[0.14] hover:bg-white/[0.06] sm:flex"
         >
           <img
             src={user?.avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=user"}
@@ -80,43 +226,46 @@ export function Navbar({ searchQuery, onSearchChange, showSearch, onOpenProfile,
           </span>
         </button>
 
-        {/* Mobile: On search page -> show circular search button (submits search). On other pages -> show settings gear */}
-        {showSearch ? (
+        {/* Mobile: a small Search icon in the top-right header opens the same
+            Search view as the bottom navigation item (via setCurrentView). */}
+        {!showSearch && (
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            className="sm:hidden w-9 h-9 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+            title="Search"
+            aria-label="Search"
+          >
+            <Search className="w-5 h-5" />
+          </button>
+        )}
+
+        {/* Mobile Library: match the Home header's Settings gear in the same
+            top-right slot. Home renders its own header, so this is library-only. */}
+        {!showSearch && currentView === "library" && (
+          <button
+            type="button"
+            onClick={() => router.push("/settings")}
+            className="sm:hidden h-11 w-11 flex items-center justify-center text-white cursor-pointer shubhu-press"
+            title="Settings"
+            aria-label="Settings"
+          >
+            <Settings className="h-[22px] w-[22px]" strokeWidth={1.7} />
+          </button>
+        )}
+
+        {/* Mobile: On search page -> show circular search button (submits search).
+            The gear stays in the Home and Library headers, not here. */}
+        {showSearch && (
           <button
             type="button"
             onClick={() => handleSearchSubmit()}
-            className="sm:hidden rounded-full bg-emerald-500 text-black p-2 hover:bg-emerald-400 transition-colors cursor-pointer shrink-0"
+            className="shubhu-mobile-search-submit sm:hidden shrink-0 cursor-pointer"
             title="Search"
+            aria-label="Search"
           >
-            <Search className="w-4 h-4 fill-black" />
+            <Search className="w-[18px] h-[18px]" strokeWidth={2.2} />
           </button>
-        ) : (
-          <Link
-            href="/settings"
-            className="sm:hidden rounded-full border border-neutral-600 p-1.5 text-neutral-400 hover:text-white hover:border-neutral-400 transition-colors cursor-pointer shrink-0"
-            title="Settings"
-          >
-            <Settings className="w-5 h-5" />
-          </Link>
-        )}
-
-        {/* Desktop Settings icon */}
-        {onOpenSettings ? (
-          <button
-            onClick={onOpenSettings}
-            className="hidden sm:flex rounded-full border border-neutral-600 p-1.5 text-neutral-400 hover:text-white hover:border-neutral-400 transition-colors cursor-pointer"
-            title="Settings"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-        ) : (
-          <Link
-            href="/settings"
-            className="hidden sm:flex rounded-full border border-neutral-600 p-1.5 text-neutral-400 hover:text-white hover:border-neutral-400 transition-colors cursor-pointer"
-            title="Settings"
-          >
-            <Settings className="w-4 h-4" />
-          </Link>
         )}
       </div>
     </header>

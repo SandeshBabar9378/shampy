@@ -12,6 +12,7 @@
 
 # testing
 /coverage
+/.tmp-carousel/
 
 # next.js
 /.next/
@@ -42,3 +43,7 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# keep the template
+!.env.example
+.neon

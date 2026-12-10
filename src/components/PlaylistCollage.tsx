@@ -3,6 +3,7 @@
 import React from "react";
 import { Music } from "lucide-react";
 import { Track } from "@/lib/types";
+import { getDefaultArtworkFallbackUrl, normalizeArtworkUrl } from "@/lib/artwork";
 
 interface PlaylistCollageProps {
   tracks?: Track[];
@@ -10,13 +11,14 @@ interface PlaylistCollageProps {
   className?: string;
 }
 
-const DEFAULT_FALLBACK = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&auto=format";
+const DEFAULT_FALLBACK = getDefaultArtworkFallbackUrl();
 
 export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-full h-full" }: PlaylistCollageProps) {
   // Collect images with covers
   const images = tracks
     .map((t) => t.coverUrl)
     .filter((url): url is string => Boolean(url && url.trim().length > 0))
+    .map((url) => normalizeArtworkUrl(url))
     .slice(0, 4);
 
   // 0 songs: fallbackCoverUrl or music note placeholder
@@ -24,10 +26,13 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
     if (fallbackCoverUrl) {
       return (
         <img
-          src={fallbackCoverUrl}
+          draggable={false}
+          src={normalizeArtworkUrl(fallbackCoverUrl)}
           alt="Playlist cover"
           crossOrigin="anonymous"
           referrerPolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
           onError={(e) => {
             e.currentTarget.src = DEFAULT_FALLBACK;
           }}
@@ -46,10 +51,13 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
   if (images.length === 1) {
     return (
       <img
+        draggable={false}
         src={images[0]}
         alt="Playlist cover"
         crossOrigin="anonymous"
         referrerPolicy="no-referrer"
+        loading="eager"
+        decoding="async"
         onError={(e) => {
           e.currentTarget.src = DEFAULT_FALLBACK;
         }}
@@ -64,11 +72,14 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
       <div className={`${className} grid grid-cols-2 overflow-hidden`}>
         {images.map((src, i) => (
           <img
+            draggable={false}
             key={i}
             src={src}
             alt=""
             crossOrigin="anonymous"
             referrerPolicy="no-referrer"
+            loading="lazy"
+            decoding="async"
             onError={(e) => {
               e.currentTarget.src = DEFAULT_FALLBACK;
             }}
@@ -86,11 +97,14 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
         <div className="flex-1 grid grid-cols-2">
           {images.slice(0, 2).map((src, i) => (
             <img
+              draggable={false}
               key={i}
               src={src}
               alt=""
               crossOrigin="anonymous"
               referrerPolicy="no-referrer"
+              loading="lazy"
+              decoding="async"
               onError={(e) => {
                 e.currentTarget.src = DEFAULT_FALLBACK;
               }}
@@ -100,10 +114,13 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
         </div>
         <div className="flex-1">
           <img
+          draggable={false}
             src={images[2]}
             alt=""
             crossOrigin="anonymous"
             referrerPolicy="no-referrer"
+            loading="lazy"
+            decoding="async"
             onError={(e) => {
               e.currentTarget.src = DEFAULT_FALLBACK;
             }}
@@ -119,11 +136,14 @@ export function PlaylistCollage({ tracks = [], fallbackCoverUrl, className = "w-
     <div className={`${className} grid grid-cols-2 grid-rows-2 overflow-hidden`}>
       {images.map((src, i) => (
         <img
+          draggable={false}
           key={i}
           src={src}
           alt=""
           crossOrigin="anonymous"
           referrerPolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
           onError={(e) => {
             e.currentTarget.src = DEFAULT_FALLBACK;
           }}

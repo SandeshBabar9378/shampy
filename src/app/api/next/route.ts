@@ -1,4 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  getDefaultArtworkFallbackUrl,
+  getYouTubeThumbnailUrl,
+} from "@/lib/artwork";
+import type { DataMode } from "@/lib/dataMode";
 
 interface FormattedNextResult {
   videoId: string;
@@ -22,9 +27,11 @@ function parseDuration(text: string): number {
 
 export async function GET(req: NextRequest) {
   let videoId = "";
+  let mode: DataMode = "high";
   try {
     const { searchParams } = new URL(req.url);
     videoId = searchParams.get("videoId") || "";
+    mode = searchParams.get("mode") === "low" ? "low" : "high";
   } catch (e: unknown) {
     if (
       typeof e === "object" &&
@@ -108,7 +115,7 @@ export async function GET(req: NextRequest) {
         const durationText = renderer?.lengthText?.runs?.[0]?.text || "";
         const duration = parseDuration(durationText);
         const thumbs = renderer?.thumbnail?.thumbnails || [];
-        const thumbnail = thumbs[thumbs.length - 1]?.url || thumbs[0]?.url || "";
+        const thumbnail = getYouTubeThumbnailUrl(thumbs, itemVideoId, "hq", mode);
 
         if (itemVideoId && title) {
           results.push({
@@ -116,14 +123,14 @@ export async function GET(req: NextRequest) {
             title,
             artist: artist || "Unknown Artist",
             album: album || "",
-            thumbnail: thumbnail || "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&auto=format",
+            thumbnail: thumbnail || getDefaultArtworkFallbackUrl(),
             duration: duration || 0,
           });
         }
       }
     }
 
-    return NextResponse.json(results);
+    return NextResponse.json(results.slice(0, mode === "low" ? 8 : 20));
   } catch (error) {
     console.error("API /next error:", error);
     return NextResponse.json([], { status: 500 });

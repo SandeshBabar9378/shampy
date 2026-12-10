@@ -3,11 +3,14 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Mic2, X, Music2 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { usePlaybackTime } from "@/context/playbackClock";
+import { useDataMode } from "@/hooks/useDataMode";
 import { fetchSyncedLyrics, LyricLine } from "@/lib/lyrics";
+import { classifyScript, extractBrackets } from "@/lib/script";
 
 interface LyricsPanelProps {
   onClose?: () => void;
-  variant?: "mobile";
+  variant?: "mobile" | "panel";
 }
 
 interface TransliterationResponse {
@@ -15,16 +18,32 @@ interface TransliterationResponse {
 }
 
 export function LyricsPanel({ onClose, variant }: LyricsPanelProps) {
-  const { currentTrack, currentTime, duration, seek } = usePlayer();
+  const { currentTrack, seek } = usePlayer();
+  const { currentTime, duration } = usePlaybackTime();
+  const { mode } = useDataMode();
+  // Low mode fetches once per open, never on track change. The guard is
+  // released when a request is cancelled (React StrictMode / dependency change)
+  // so a cancelled first attempt can never leave the panel stuck on loading.
+  const fetchedOnOpenRef = useRef(false);
   const [lines, setLines] = useState<LyricLine[]>([]);
   const [plainText, setPlainText] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [instrumental, setInstrumental] = useState<boolean>(false);
   const [transliterations, setTransliterations] = useState<Record<string, string>>({});
   const activeLineRef = useRef<HTMLDivElement | null>(null);
+  // Primitive track fields keep the fetch effect stable: PlayerContext updates
+  // unrelated state (time, volume…) without restarting the lyrics request.
+  const trackId = currentTrack?.id;
+  const trackTitle = currentTrack?.title ?? "";
+  const trackArtist = currentTrack?.artist ?? "";
+  const trackAlbum = currentTrack?.album ?? "";
+  const trackDuration = currentTrack?.duration ?? 0;
 
   useEffect(() => {
-    if (!currentTrack) return;
+    if (!trackId) return;
+    if (mode === "low" && fetchedOnOpenRef.current) return;
+    fetchedOnOpenRef.current = true;
+    let settled = false;
     let isCancelled = false;
     setLoading(true);
     setLines([]);
@@ -32,7 +51,7 @@ export function LyricsPanel({ onClose, variant }: LyricsPanelProps) {
     setInstrumental(false);
     setTransliterations({});
 
-    fetchSyncedLyrics(currentTrack.title, currentTrack.artist, currentTrack.duration || duration, currentTrack.album)
+    fetchSyncedLyrics(trackTitle, trackArtist, trackDuration || duration, trackAlbum)
       .then(async (res) => {
         if (isCancelled) return;
         setLines(res.lines);
@@ -41,7 +60,7 @@ export function LyricsPanel({ onClose, variant }: LyricsPanelProps) {
         setLoading(false);
 
         if (res.lines.length > 0) {
-          const songKey = `shubhu_translit_v2_${currentTrack.title}_${currentTrack.artist}`.toLowerCase();
+          const songKey = `shubhu_translit_v3_${trackTitle}_${trackArtist}`.toLowerCase();
           try {
             const cached = localStorage.getItem(songKey);
             if (cached) {
@@ -53,21 +72,53 @@ export function LyricsPanel({ onClose, variant }: LyricsPanelProps) {
             // ignore localStorage error
           }
 
-          const uniqueTexts = Array.from(new Set(res.lines.map((l) => l.text.trim()).filter(Boolean)));
-          if (uniqueTexts.length === 0) return;
+          // Step 1: Filter and extract bracketed lines.
+          // Only lines whose inner text is "roman" should be sent to /api/transliterate.
+          // Lines classified as "devanagari" or "other" get NO second line.
+          const lineItems = res.lines.map((l) => {
+            const trimmed = l.text.trim();
+            const extracted = extractBrackets(trimmed);
+            const script = classifyScript(extracted.innerText);
+            return {
+              original: trimmed,
+              extracted,
+              script,
+            };
+          });
+
+          const romanItems = lineItems.filter((item) => item.original && item.script === "roman");
+          const uniqueInnerTexts = Array.from(
+            new Set(romanItems.map((item) => item.extracted.innerText).filter(Boolean))
+          );
+
+          if (uniqueInnerTexts.length === 0) return;
 
           try {
             const translitRes = await fetch("/api/transliterate", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ lines: uniqueTexts }),
+              body: JSON.stringify({ lines: uniqueInnerTexts }),
             });
             if (!translitRes.ok) return;
             const translitData = (await translitRes.json()) as TransliterationResponse;
             if (translitData.transliterations && !isCancelled) {
-              setTransliterations(translitData.transliterations);
+              const innerTranslitMap = translitData.transliterations;
+              const fullLineTranslitMap: Record<string, string> = {};
+
+              // Map back to the original line, applying surrounding brackets if present
+              for (const item of romanItems) {
+                const transliteratedInner = innerTranslitMap[item.extracted.innerText];
+                if (transliteratedInner) {
+                  const finalLine = item.extracted.hasBrackets
+                    ? `${item.extracted.prefix}${transliteratedInner}${item.extracted.suffix}`
+                    : transliteratedInner;
+                  fullLineTranslitMap[item.original] = finalLine;
+                }
+              }
+
+              setTransliterations(fullLineTranslitMap);
               try {
-                localStorage.setItem(songKey, JSON.stringify(translitData.transliterations));
+                localStorage.setItem(songKey, JSON.stringify(fullLineTranslitMap));
               } catch {
                 // ignore localStorage quota error
               }
@@ -78,13 +129,20 @@ export function LyricsPanel({ onClose, variant }: LyricsPanelProps) {
         }
       })
       .catch(() => {
+        // Empty/error responses are a valid terminal state, not a pending one.
+      })
+      .finally(() => {
+        settled = true;
         if (!isCancelled) setLoading(false);
       });
 
     return () => {
       isCancelled = true;
+      // A cancelled attempt must not block the next effect run (StrictMode
+      // replays effects in dev), otherwise loading would stay true forever.
+      if (!settled) fetchedOnOpenRef.current = false;
     };
-  }, [currentTrack, duration]);
+  }, [trackId, trackTitle, trackArtist, trackAlbum, trackDuration, duration, mode]);
 
   // Find current line index based on audio currentTime
   let activeIndex = -1;
@@ -108,8 +166,13 @@ export function LyricsPanel({ onClose, variant }: LyricsPanelProps) {
     }
   }, [activeIndex]);
 
+  const panelClassName =
+    variant === "panel"
+      ? "w-full h-full rounded-none border-0 bg-transparent p-2 shadow-none"
+      : "bg-neutral-900 border border-neutral-800 rounded-xl p-4 w-80 md:w-96 h-96 shadow-2xl";
+
   return (
-    <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 w-80 md:w-96 h-96 flex flex-col shadow-2xl text-white select-none">
+    <div className={`flex flex-col text-white select-none ${panelClassName}`}>
       <div className="flex items-center justify-between mb-3 border-b border-neutral-800 pb-2">
         <div className="flex items-center gap-2">
           <Mic2 className="w-4 h-4 text-emerald-400" />
