@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { query, queryOne, withTransaction, type Queryable } from "@/lib/db";
 import { resolveUserId, rethrowPrerenderSignal } from "@/lib/auth";
-import { Track, Playlist, SavedPlaylist, FollowedArtist } from "@/lib/types";
+import { Track, Playlist, SavedPlaylist, SavedPodcast, FollowedArtist } from "@/lib/types";
 
 const DEFAULT_PLAYLIST_COVER = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600";
 const FALLBACK_COVER = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600";
@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
     const userId = await resolveUserId(req, claimedId);
     if (!userId) return bad("userId required");
 
-    const [likedRows, playlistRows, historyRows, recentRows, savedRows, followedRows, downloadRows] =
+    const [likedRows, playlistRows, historyRows, recentRows, savedRows, followedRows, downloadRows, podcastRows] =
       await Promise.all([
         query<TrackRow>(`SELECT ${TRACK_COLUMNS} FROM liked_songs WHERE user_id = $1 ORDER BY added_at DESC, id DESC`, [
           userId,
@@ -97,6 +97,10 @@ export async function GET(req: NextRequest) {
           [userId],
         ),
         query<TrackRow>(`SELECT ${TRACK_COLUMNS} FROM downloads WHERE user_id = $1 ORDER BY added_at DESC`, [userId]),
+        query<{ podcast_id: string; title: string; author: string | null; thumbnail: string | null; episode_count: number }>(
+          "SELECT podcast_id, title, author, thumbnail, episode_count FROM saved_podcasts WHERE user_id = $1 ORDER BY added_at, podcast_id",
+          [userId],
+        ),
       ]);
 
     // One query for every playlist's songs instead of one per playlist.
@@ -139,12 +143,21 @@ export async function GET(req: NextRequest) {
       thumbnail: a.thumbnail || "",
     }));
 
+    const savedPodcasts: SavedPodcast[] = podcastRows.map((s) => ({
+      id: s.podcast_id,
+      title: s.title,
+      author: s.author || "",
+      thumbnail: s.thumbnail || "",
+      episodeCount: s.episode_count || 0,
+    }));
+
     return NextResponse.json({
       likedSongs: likedRows.map(rowToTrack),
       playlists,
       history: historyRows.map((h) => ({ song_id: h.song_id, title: h.title, artist: h.artist, cover_url: h.cover_url })),
       recentlyPlayed: recentRows.map(rowToTrack),
       savedPlaylists,
+      savedPodcasts,
       followedArtists,
       downloads: downloadRows.map(rowToTrack),
     });
@@ -211,6 +224,34 @@ export async function POST(req: NextRequest) {
         return ok();
       }
 
+      // One replay saved straight into the Library: the playlist and all of
+      // its songs land in one transaction (no fifty round trips).
+      case "create_playlist_with_tracks": {
+        if (typeof playlistName !== "string" || !playlistName.trim()) return bad("playlistName required");
+        const tracks: Track[] = (Array.isArray(body.tracks) ? body.tracks : [])
+          .map((raw: unknown) => cleanTrack(raw))
+          .filter((t: Track | null): t is Track => t !== null)
+          .slice(0, 100);
+        const id = "pl_" + crypto.randomBytes(6).toString("hex");
+        const name = playlistName.trim().slice(0, 100);
+        const cover = str(body.coverUrl, 1000) || DEFAULT_PLAYLIST_COVER;
+        await withTransaction(async (tx) => {
+          await tx.query(
+            "INSERT INTO playlists (id, user_id, name, description, cover_url) VALUES ($1, $2, $3, $4, $5)",
+            [id, userId, name, str(playlistDescription, 500), cover],
+          );
+          for (const t of tracks) {
+            await tx.query(
+              `INSERT INTO playlist_songs (playlist_id, song_id, title, artist, album, cover_url, duration, youtube_id)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+               ON CONFLICT (playlist_id, song_id) DO NOTHING`,
+              [id, t.id, t.title, t.artist, t.album, t.coverUrl, t.duration, t.youtubeId ?? null],
+            );
+          }
+        });
+        return NextResponse.json({ success: true, id, name, trackCount: tracks.length });
+      }
+
       case "remove_from_playlist": {
         if (!playlistId || !trackId) return bad("playlistId and trackId required");
         if (!(await ownsPlaylist({ query, queryOne }, playlistId, userId))) return bad("Playlist not found", 404);
@@ -236,6 +277,20 @@ export async function POST(req: NextRequest) {
         await withTransaction(async (tx) => {
           if (!(await ownsPlaylist(tx, playlistId, userId))) return;
           await tx.query("DELETE FROM playlist_songs WHERE playlist_id = $1", [playlistId]);
+          // A folder only links; drop the link so no dangling row is left behind.
+          await tx.query(
+            "DELETE FROM library_folder_items WHERE user_id = $1 AND item_type = 'playlist' AND item_id = $2",
+            [userId, playlistId],
+          );
+          // A public artist page keeps a snapshot card for this playlist.
+          // Delete it in the same transaction so visitors never land on a
+          // dead card after the owner removes the playlist here.
+          await tx.query(
+            `DELETE FROM user_artist_page_items
+              WHERE item_type = 'playlist' AND item_id = $2
+                AND page_id IN (SELECT id FROM user_artist_pages WHERE user_id = $1)`,
+            [userId, playlistId],
+          );
           await tx.query("DELETE FROM playlists WHERE id = $1 AND user_id = $2", [playlistId, userId]);
         });
         return ok();
@@ -271,6 +326,29 @@ export async function POST(req: NextRequest) {
       case "unsave_playlist": {
         if (typeof body.savedPlaylistId !== "string") return bad("savedPlaylistId required");
         await query("DELETE FROM saved_playlists WHERE user_id = $1 AND playlist_id = $2", [userId, body.savedPlaylistId]);
+        return ok();
+      }
+
+      case "save_podcast": {
+        const p = body.savedPodcast;
+        if (!p || typeof p.id !== "string" || typeof p.title !== "string") return bad("savedPodcast required");
+        await query(
+          `INSERT INTO saved_podcasts (user_id, podcast_id, title, author, thumbnail, episode_count)
+           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (user_id, podcast_id) DO NOTHING`,
+          [userId, str(p.id, 200), str(p.title), str(p.author), str(p.thumbnail, 1000), Number(p.episodeCount) || 0],
+        );
+        return ok();
+      }
+
+      case "unsave_podcast": {
+        if (typeof body.savedPodcastId !== "string") return bad("savedPodcastId required");
+        await withTransaction(async (tx) => {
+          await tx.query("DELETE FROM saved_podcasts WHERE user_id = $1 AND podcast_id = $2", [userId, body.savedPodcastId]);
+          await tx.query(
+            "DELETE FROM library_folder_items WHERE user_id = $1 AND item_type = 'podcast' AND item_id = $2",
+            [userId, body.savedPodcastId],
+          );
+        });
         return ok();
       }
 
@@ -327,6 +405,14 @@ export async function POST(req: NextRequest) {
               `INSERT INTO followed_artists (user_id, browse_id, name, thumbnail)
                VALUES ($1, $2, $3, $4) ON CONFLICT (user_id, browse_id) DO NOTHING`,
               [userId, str(a.browseId, 200), str(a.name), str(a.thumbnail, 1000)],
+            );
+          }
+          for (const p of list(body.savedPodcasts)) {
+            if (!p || typeof p.id !== "string" || typeof p.title !== "string") continue;
+            await tx.query(
+              `INSERT INTO saved_podcasts (user_id, podcast_id, title, author, thumbnail, episode_count)
+               VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (user_id, podcast_id) DO NOTHING`,
+              [userId, str(p.id, 200), str(p.title), str(p.author), str(p.thumbnail, 1000), Number(p.episodeCount) || 0],
             );
           }
           // Oldest first so the newest local play ends up most recent.

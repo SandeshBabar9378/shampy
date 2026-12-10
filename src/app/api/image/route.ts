@@ -59,24 +59,43 @@ async function fetchUpstreamImage(url: string): Promise<Response | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
+    // YouTube's signed pl_c podcast covers 404 unless the request carries
+    // music.youtube.com Referer/Origin (verified live: bare fetchers 404,
+    // with those headers 200). Only send them to Google image hosts.
+    let hostname = "";
+    try {
+      hostname = new URL(url).hostname;
+    } catch {
+      hostname = "";
+    }
+    const isGoogleImageHost =
+      hostname === "i.ytimg.com" ||
+      hostname.endsWith(".googleusercontent.com") ||
+      hostname === "googleusercontent.com";
+    const headers: Record<string, string> = {
+      "User-Agent": "Mozilla/5.0 (compatible; ShubhuMusic/1.0)",
+      Accept: "image/webp,image/avif,image/*,*/*;q=0.8",
+    };
+    if (isGoogleImageHost) {
+      headers.Referer = "https://music.youtube.com/";
+      headers.Origin = "https://music.youtube.com";
+    }
     const res = await fetch(url, {
       signal: controller.signal,
-      headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; ShubhuMusic/1.0)",
-        Accept: "image/webp,image/avif,image/*,*/*;q=0.8",
-      },
+      headers,
     });
     if (res.ok) return res;
 
     // Fallback for YouTube thumbnails when maxresdefault/sddefault is missing (404)
     if (url.includes("i.ytimg.com/vi/")) {
+      const ytHeaders = { Referer: "https://music.youtube.com/", Origin: "https://music.youtube.com" };
       const fallbacks = [
         url.replace(/\/(maxresdefault|sddefault)\.(jpg|webp)/, "/hqdefault.jpg"),
         url.replace(/\/(maxresdefault|sddefault|hqdefault)\.(jpg|webp)/, "/mqdefault.jpg"),
       ];
       for (const fallbackUrl of fallbacks) {
         if (fallbackUrl === url) continue;
-        const fbRes = await fetch(fallbackUrl, { signal: controller.signal });
+        const fbRes = await fetch(fallbackUrl, { signal: controller.signal, headers: ytHeaders });
         if (fbRes.ok) return fbRes;
       }
     }

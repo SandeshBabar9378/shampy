@@ -1,12 +1,13 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useRef } from "react";
-import { Track, Playlist, UserProfile, SavedPlaylist, SavedAlbum, FollowedArtist } from "@/lib/types";
+import React, { createContext, useContext, useEffect, useState, useRef, useCallback, useSyncExternalStore } from "react";
+import { Track, Playlist, UserProfile, SavedPlaylist, SavedAlbum, SavedPodcast, FollowedArtist } from "@/lib/types";
 import { CURATED_TRACKS } from "@/lib/musicProvider";
 import { getSimilarSongs } from "@/lib/similarity";
 import { getDefaultArtworkFallbackUrl } from "@/lib/artwork";
 import { MOBILE_DOWNLOADS_ENABLED } from "@/lib/features";
 import { setPlaybackClock } from "@/context/playbackClock";
+import { removeArtistPageItem } from "@/lib/artistPageClient";
 import { getActiveDataMode } from "@/lib/dataMode";
 import {
   getActiveAudioQuality,
@@ -14,6 +15,27 @@ import {
   resolveYouTubeQuality,
   subscribeAudioQuality,
 } from "@/lib/audioQuality";
+import {
+  DEFAULT_CROSSFADE_SETTINGS,
+  crossfadeFadeInGain,
+  crossfadeFadeOutGain,
+  djFadeInGain,
+  djFadeOutGain,
+  getActiveCrossfade,
+  getActiveTransition,
+  getDjSegmentEnd,
+  getDjSegmentStart,
+  markCrossfadeHydrated,
+  normaliseCrossfadeSeconds,
+  normaliseDjSeconds,
+  normaliseDjStyle,
+  setActiveCrossfade,
+  setActiveDjMix,
+  setTransitionMode,
+  subscribeCrossfade,
+  type DjStyle,
+  type TransitionMode,
+} from "@/lib/crossfade";
 import { isValidVideoId } from "@/lib/videoId";
 import {
   loadQueueState,
@@ -53,6 +75,9 @@ interface YTPlayerInstance {
   cueVideoById?: (params: { videoId: string; startSeconds?: number } | string) => void;
   playVideo: () => void;
   pauseVideo: () => void;
+  /** YouTube iframe only: autoplay guards may start the player muted. */
+  unMute?: () => void;
+  mute?: () => void;
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   setVolume: (volume: number) => void;
   getVolume: () => number;
@@ -137,6 +162,8 @@ interface PlayTrackOptions {
   appendSimilar?: boolean;
   /** The supplied queue is already in the active shuffle order. */
   shuffleOrder?: boolean;
+  /** Start playback this many seconds in (DJ intro-skip on auto-advance). */
+  startSeconds?: number;
 }
 
 /** Fisher–Yates: a genuinely randomized queue, not a comparison sort. */
@@ -158,6 +185,8 @@ function createAudioPlayer(audio: HTMLAudioElement): YTPlayerInstance {
       audio.play().catch(() => {});
     },
     pauseVideo: () => audio.pause(),
+    unMute: () => { audio.muted = false; },
+    mute: () => { audio.muted = true; },
     seekTo: (seconds) => {
       audio.currentTime = seconds;
     },
@@ -192,6 +221,7 @@ interface PlayerContextType {
   playlists: Playlist[];
   savedPlaylists: SavedPlaylist[];
   savedAlbums: SavedAlbum[];
+  savedPodcasts: SavedPodcast[];
   followedArtists: FollowedArtist[];
   theme: ThemeId;
   setTheme: (theme: ThemeId) => void;
@@ -204,6 +234,15 @@ interface PlayerContextType {
   sleepTimerNotice: string | null;
   crossfade: number | null; // in seconds, null means off
   setCrossfade: (duration: number | null) => void;
+  /** Active song-transition mode: only one of off / crossfade / dj at a time. */
+  transitionMode: TransitionMode;
+  setTransitionMode: (mode: TransitionMode) => void;
+  djMixEnabled: boolean;
+  setDjMixEnabled: (enabled: boolean) => void;
+  djStyle: DjStyle;
+  setDjStyle: (style: DjStyle) => void;
+  djSeconds: number;
+  setDjSeconds: (seconds: number) => void;
   setPlaybackRate: (rate: number) => void;
   setMobileExpanded: (v: boolean) => void;
   setAppQueue: (newQueue: Track[]) => void;
@@ -234,6 +273,8 @@ interface PlayerContextType {
   toggleSavedPlaylist: (playlist: SavedPlaylist) => void;
   /** Save / unsave an album in the Library (local-only). */
   toggleSavedAlbum: (album: SavedAlbum) => void;
+  /** Save / unsave a podcast show in the Library (local + synced). */
+  toggleSavedPodcast: (podcast: SavedPodcast) => void;
   toggleFollowArtist: (artist: FollowedArtist) => void;
   /** Songs in the account's synced Downloads list (on any device). */
   downloads: Track[];
@@ -313,6 +354,7 @@ const LIBRARY_CACHE_KEYS = [
   "playlists",
   "savedPlaylists",
   "savedAlbums",
+  "savedPodcasts",
   "shubhu_followed_artists",
   "recentlyPlayed",
   "shubhu_downloads",
@@ -388,6 +430,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [playbackRate, setPlaybackRateState] = useState(1.0);
   const [availableRates, setAvailableRates] = useState<number[]>([0.5, 0.75, 1.0, 1.25, 1.5, 2.0]);
 
+  // Long-lived callbacks (gesture unlock, player onReady) read the current
+  // volume and mute state without being re-bound on every render.
+  const volumeRef = useRef(volume);
+  const isMutedRef = useRef(isMuted);
+  useEffect(() => {
+    volumeRef.current = volume;
+    isMutedRef.current = isMuted;
+  }, [volume, isMuted]);
+
   const [user, setUser] = useState<UserProfile | null>(null);
   const [savedPosition, setSavedPosition] = useState(0);
 
@@ -397,14 +448,43 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [sleepAtEndOfSong, setSleepAtEndOfSong] = useState(false);
   const [sleepTimerNotice, setSleepTimerNotice] = useState<string | null>(null);
 
-  // Crossfade settings (stored in localStorage for persistence)
-  const storedCrossfade = lsGetJSON<number | null>("shubhu_crossfade", null);
-  const [crossfade, setCrossfade] = useState<number | null>(storedCrossfade ?? null);
+  // Crossfade settings, backed by the shared store in `lib/crossfade` (the
+  // Settings page writes the same store). `crossfade` keeps its long-standing
+  // shape for existing consumers: seconds when on, null when off.
+  const crossfadeSettings = useSyncExternalStore(
+    subscribeCrossfade,
+    getActiveCrossfade,
+    () => DEFAULT_CROSSFADE_SETTINGS,
+  );
   useEffect(() => {
-    if (crossfade !== storedCrossfade) {
-      lsSetIfChanged("shubhu_crossfade", crossfade !== null ? String(crossfade) : "null");
+    markCrossfadeHydrated();
+  }, []);
+  const crossfadeRef = useRef(crossfadeSettings);
+  useEffect(() => {
+    crossfadeRef.current = crossfadeSettings;
+  }, [crossfadeSettings]);
+  const crossfade: number | null =
+    crossfadeSettings.mode === "crossfade" ? crossfadeSettings.seconds : null;
+  const setCrossfade = useCallback((duration: number | null) => {
+    if (duration === null) {
+      setActiveCrossfade({ enabled: false });
+    } else {
+      setActiveCrossfade({ enabled: true, seconds: normaliseCrossfadeSeconds(duration) });
     }
-  }, [crossfade]);
+  }, []);
+  const transitionMode: TransitionMode = crossfadeSettings.mode;
+  const setTransitionModeCb = useCallback((mode: TransitionMode) => {
+    setTransitionMode(mode);
+  }, []);
+  const setDjMixEnabled = useCallback((enabled: boolean) => {
+    setActiveDjMix({ enabled });
+  }, []);
+  const setDjStyle = useCallback((style: DjStyle) => {
+    setActiveDjMix({ style: normaliseDjStyle(style) });
+  }, []);
+  const setDjSeconds = useCallback((seconds: number) => {
+    setActiveDjMix({ seconds: normaliseDjSeconds(seconds) });
+  }, []);
 
   // Initialise liked songs from localStorage immediately (SSR-safe lazy init)
   const [likedSongIds, setLikedSongIds] = useState<Set<string>>(() => {
@@ -432,6 +512,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [savedAlbums, setSavedAlbums] = useState<SavedAlbum[]>(() => {
     if (typeof window === "undefined") return [];
     const stored = lsGetJSON<SavedAlbum[]>("savedAlbums", []);
+    return Array.isArray(stored) ? stored : [];
+  });
+
+  // Saved podcast shows (local first, then synced via /api/library)
+  const [savedPodcasts, setSavedPodcasts] = useState<SavedPodcast[]>(() => {
+    if (typeof window === "undefined") return [];
+    const stored = lsGetJSON<SavedPodcast[]>("savedPodcasts", []);
     return Array.isArray(stored) ? stored : [];
   });
 
@@ -500,6 +587,137 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const audioObjectUrlRef = useRef<string | null>(null);
   const handleSongEndRef = useRef<() => void>(() => {});
   const timeUpdateInterval = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // ── Crossfade gain ─────────────────────────────────────────────────────────
+  // One engine plays at a time (YouTube iframe or the local <audio>), so a
+  // crossfade is a smooth equal-power style fade: the outgoing song eases
+  // down over its last N seconds and the incoming one eases up over its
+  // first N. `gainRef` is the live multiplier (1 = untouched) that every
+  // volume call goes through, so the user's volume slider and mute keep
+  // working mid-fade.
+  const gainRef = useRef(1);
+  const fadeInRef = useRef<{ startedAt: number; durMs: number } | null>(null);
+  /** Set by the natural-end handler so the next `playTrack` knows it is an
+   *  automatic advance (fade in) rather than a manual skip (instant). */
+  const autoAdvanceRef = useRef(false);
+  const gainLoopRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** DJ Mode famous-part window for the current track (null when DJ is off). */
+  const djSegmentRef = useRef<{ trackId: string; start: number; end: number } | null>(null);
+
+  const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+
+  const applyGain = (gain: number) => {
+    const clamped = clamp01(gain);
+    gainRef.current = clamped;
+    const player = ytPlayerRef.current;
+    if (!player?.setVolume) return;
+    try {
+      const base = isMutedRef.current ? 0 : volumeRef.current;
+      player.setVolume(Math.round(base * 100 * clamped));
+    } catch { /* player state transition */ }
+  };
+
+  const stopGainLoop = () => {
+    if (gainLoopRef.current) {
+      clearInterval(gainLoopRef.current);
+      gainLoopRef.current = null;
+    }
+  };
+
+  const tickGainLoop = () => {
+    const player = ytPlayerRef.current;
+    if (!player) {
+      stopGainLoop();
+      return;
+    }
+    const settings = crossfadeRef.current;
+    const transition = getActiveTransition(settings);
+
+    // Fade-in of a freshly auto-advanced track.
+    if (fadeInRef.current && transition) {
+      const progress = clamp01(
+        (performance.now() - fadeInRef.current.startedAt) / fadeInRef.current.durMs,
+      );
+      applyGain(
+        transition.kind === "dj"
+          ? djFadeInGain(transition.style, progress)
+          : crossfadeFadeInGain(progress),
+      );
+      if (progress >= 1) {
+        fadeInRef.current = null;
+        applyGain(1);
+        stopGainLoop();
+      }
+      return;
+    }
+
+    if (!transition) {
+      fadeInRef.current = null;
+      if (gainRef.current < 1) applyGain(1);
+      stopGainLoop();
+      return;
+    }
+
+    // Fade-out in the last N seconds. Derived from the player's own clock,
+    // so it stays correct in background tabs and after seeks. In DJ mode the
+    // window/curve come from the chosen style (party-cut holds full volume
+    // and crashes at the end; seamless/club-blend melt out over the mix).
+    let remaining = -1;
+    try {
+      const time = player.getCurrentTime() || 0;
+      const dur = player.getDuration() || currentTrackRef.current?.duration || 0;
+      // DJ Mode fades at the end of the famous-part segment, not the track.
+      const seg = djSegmentRef.current;
+      const effectiveEnd =
+        transition.kind === "dj" && seg && seg.trackId === currentTrackRef.current?.id
+          ? seg.end
+          : dur;
+      if (effectiveEnd > transition.fadeOutSeconds + 4) remaining = effectiveEnd - time;
+      else if (dur > transition.fadeOutSeconds + 4) remaining = dur - time;
+    } catch { /* player state transition */ }
+    if (remaining >= 0 && remaining <= transition.fadeOutSeconds) {
+      const fraction = remaining / transition.fadeOutSeconds;
+      applyGain(
+        transition.kind === "dj"
+          ? djFadeOutGain(transition.style, fraction)
+          : crossfadeFadeOutGain(fraction),
+      );
+      return;
+    }
+    if (gainRef.current < 1) applyGain(1);
+    stopGainLoop();
+  };
+
+  const ensureGainLoop = () => {
+    if (gainLoopRef.current) return;
+    gainLoopRef.current = setInterval(tickGainLoop, 50);
+  };
+
+  /** Starts the fade-in for a track that began via automatic advance. */
+  const beginFadeIn = () => {
+    const transition = getActiveTransition(crossfadeRef.current);
+    if (!transition) return;
+    fadeInRef.current = {
+      startedAt: performance.now(),
+      durMs: Math.max(150, transition.fadeInSeconds * 1000),
+    };
+    applyGain(0);
+    ensureGainLoop();
+  };
+
+  /** Cancels any fade and puts the engine back to the user's volume. */
+  const cancelCrossfadeFade = () => {
+    fadeInRef.current = null;
+    stopGainLoop();
+    if (gainRef.current < 1) applyGain(1);
+    else gainRef.current = 1;
+  };
+
+  // Turning the transition off mid-song must restore full volume at once.
+  useEffect(() => {
+    if (crossfadeSettings.mode === "off") cancelCrossfadeFade();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- cancelCrossfadeFade only touches refs, stable across renders
+  }, [crossfadeSettings.mode]);
 
   /**
    * Asks the YouTube iframe for the level that matches the saved audio
@@ -617,6 +835,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         lsSet("shubhu_user", JSON.stringify(data.user));
       })
       .catch((err) => console.error("Error fetching user:", err));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only restore; cueRestoredTrack reads refs
   }, []);
 
   // ── 2. Library sync ────────────────────────────────────────────────────────
@@ -903,6 +1122,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (lsGet("shubhu_imported_for") === userId) return true;
     const payload = {
       savedPlaylists: lsGetJSON<SavedPlaylist[]>("savedPlaylists", []),
+      savedPodcasts: lsGetJSON<SavedPodcast[]>("savedPodcasts", []),
       followedArtists: lsGetJSON<FollowedArtist[]>("shubhu_followed_artists", []),
       recentlyPlayed: lsGetJSON<Track[]>("recentlyPlayed", []),
     };
@@ -959,6 +1179,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     playlists?: Playlist[];
     recentlyPlayed?: Track[];
     savedPlaylists?: SavedPlaylist[];
+    savedPodcasts?: SavedPodcast[];
     followedArtists?: FollowedArtist[];
     downloads?: Track[];
   }) => {
@@ -995,6 +1216,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const next = data.savedPlaylists;
       setSavedPlaylists((prev) => (same(prev, next) ? prev : next));
       lsSetIfChanged("savedPlaylists", JSON.stringify(next));
+    }
+
+    if (data.savedPodcasts) {
+      const next = data.savedPodcasts;
+      setSavedPodcasts((prev) => (same(prev, next) ? prev : next));
+      lsSetIfChanged("savedPodcasts", JSON.stringify(next));
     }
 
     if (data.followedArtists) {
@@ -1264,6 +1491,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   >(async () => {});
 
   const handleSongEnd = async () => {
+    // A DJ segment cut also routes here: the famous part is done.
+    djSegmentRef.current = null;
     // The track genuinely finished: this is a completion, not a skip.
     closePlay("complete");
 
@@ -1274,17 +1503,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       try {
         ytPlayerRef.current?.pauseVideo();
       } catch { /* player not ready */ }
+      cancelCrossfadeFade();
       setIsPlaying(false);
       setSleepTimerNotice("Sleep timer ended");
       return;
     }
 
+    // Every path below is an automatic advance: the incoming song fades in
+    // (when crossfade is on) instead of starting at full volume.
+    autoAdvanceRef.current = true;
+
     if (isRepeatRef.current) {
+      // DJ Mode repeat = replay the famous part, not the whole track.
+      if (getActiveTransition(crossfadeRef.current)?.kind === "dj" && currentTrackRef.current) {
+        playTrackRef.current(currentTrackRef.current);
+        return;
+      }
       if (ytPlayerRef.current?.seekTo && ytPlayerRef.current?.playVideo) {
         try {
           ytPlayerRef.current.seekTo(0, true);
           ytPlayerRef.current.playVideo();
           setIsPlaying(true);
+          autoAdvanceRef.current = false;
+          beginFadeIn();
         } catch {
           if (currentTrackRef.current) playTrackRef.current(currentTrackRef.current);
         }
@@ -1326,11 +1567,36 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const currentSong = currentTrackRef.current;
     const currentIdx = currentQueue.findIndex((s) => s.id === currentSong?.id);
-    const nextSong = currentQueue[currentIdx + 1];
+
+    // DJ Mix: like a real DJ picking the next record, pull the track that
+    // best matches the current one (same artist/album/genre/language) to
+    // the front of the remaining queue instead of blindly taking the next.
+    const activeTransition = getActiveTransition(crossfadeRef.current);
+    const djIntroSkip =
+      activeTransition?.kind === "dj" ? activeTransition.introSkipSeconds : 0;
+    let effectiveQueue = currentQueue;
+    if (activeTransition?.kind === "dj" && currentSong && currentIdx >= 0) {
+      const remaining = currentQueue.slice(currentIdx + 1);
+      if (remaining.length > 1) {
+        const best = getSimilarSongs(currentSong, remaining)[0];
+        if (best && best.id !== remaining[0]?.id) {
+          effectiveQueue = [
+            ...currentQueue.slice(0, currentIdx + 1),
+            best,
+            ...remaining.filter((t) => t.id !== best.id),
+          ];
+          queueRef.current = effectiveQueue;
+          setQueue(effectiveQueue);
+        }
+      }
+    }
+    const nextSong = effectiveQueue[currentIdx + 1];
 
     if (nextSong) {
       setCurrentIndex(currentIdx + 1);
-      playTrackRef.current(nextSong);
+      playTrackRef.current(nextSong, undefined, {
+        startSeconds: djIntroSkip > 0 ? djIntroSkip : undefined,
+      });
     } else if (currentSong) {
       // Data saver keeps the queue finite; only loop what the user already has.
       const similar = getActiveDataMode() === "low" ? [] : await fetchSimilarTracks(currentSong);
@@ -1338,7 +1604,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const extendedQueue = [...currentQueue, ...similar];
         setQueue(extendedQueue);
         setCurrentIndex(currentQueue.length);
-        playTrackRef.current(similar[0]);
+        playTrackRef.current(similar[0], undefined, {
+          startSeconds: djIntroSkip > 0 ? djIntroSkip : undefined,
+        });
       } else {
         // Reshuffle current queue as infinite fallback
         const reshuffled = [...currentQueue].sort(() => Math.random() - 0.5);
@@ -1373,7 +1641,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             onReady: () => {
               try {
                 if (ytRealRef.current) {
-                  ytRealRef.current.setVolume(volume * 100);
+                  ytRealRef.current.setVolume(Math.round(volumeRef.current * 100 * gainRef.current));
+                  if (isMutedRef.current) ytRealRef.current.mute?.();
                   const rates = ytRealRef.current.getAvailablePlaybackRates();
                   if (Array.isArray(rates) && rates.length > 0) {
                     setAvailableRates(rates);
@@ -1493,6 +1762,46 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
             playheadRef.current = time;
 
+            // DJ Mode: famous-part segment. Lazily create it if DJ was turned
+            // on mid-song, then at the segment end jump to the next track
+            // (the 3s fade-out has just finished, next fades in over 3s).
+            const transition = getActiveTransition(crossfadeRef.current);
+            if (transition?.kind === "dj" && currentTrackRef.current) {
+              if (djSegmentRef.current?.trackId !== currentTrackRef.current.id) {
+                const start = Math.max(0, time);
+                djSegmentRef.current = {
+                  trackId: currentTrackRef.current.id,
+                  start,
+                  end: getDjSegmentEnd(dur || 0, start),
+                };
+              }
+              const seg = djSegmentRef.current;
+              // Only a real mid-track cut; a segment ending at the track end
+              // lets the natural ended event drive the transition.
+              if (seg && dur > 0 && seg.end < dur - 5 && time >= seg.end - 0.3) {
+                djSegmentRef.current = null;
+                handleSongEndRef.current();
+                return;
+              }
+            } else if (transition?.kind !== "dj") {
+              djSegmentRef.current = null;
+            }
+
+            // Transition: enter the fade-out zone — the 50 ms gain loop takes
+            // over the volume from here until the track/segment ends.
+            if (transition) {
+              const seg = djSegmentRef.current;
+              const effectiveEnd =
+                transition.kind === "dj" && seg ? seg.end : dur;
+              if (
+                dur > transition.fadeOutSeconds + 4 &&
+                effectiveEnd - time <= transition.fadeOutSeconds &&
+                effectiveEnd - time >= -1
+              ) {
+                ensureGainLoop();
+              }
+            }
+
             // Queue + position: throttled to one write per ~5 s while playing.
             persistQueueRef.current(false);
 
@@ -1522,6 +1831,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         timeUpdateInterval.current = null;
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ensureGainLoop only touches refs
   }, [isPlaying]);
 
   // ── Sleep timer: single 1-second interval, deadline read from ref ──────────
@@ -1542,6 +1852,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         try {
           ytPlayerRef.current?.pauseVideo();
         } catch { /* player not ready */ }
+        cancelCrossfadeFade();
         setIsPlaying(false);
         setSleepTimerNotice("Sleep timer ended");
         return;
@@ -1553,6 +1864,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     tick();
     const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- cancelCrossfadeFade only touches refs
   }, [sleepTimerActive]);
 
   // Auto-hide the "Sleep timer ended" notice after a few seconds.
@@ -1597,12 +1909,39 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   };
 
   // ── Playback actions ───────────────────────────────────────────────────────
+  // Chrome, Brave and Safari only start audio inside a user gesture. Every
+  // start that comes from a tap goes through here, so the iframe is unmuted
+  // and told to play in the same task as the tap.
+  const startFromGesture = () => {
+    const player = ytPlayerRef.current;
+    if (!player) return;
+    try {
+      if (!isMutedRef.current) {
+        player.unMute?.();
+        // Respect an in-progress crossfade gain (0 during a fade-in).
+        player.setVolume?.(Math.round(volumeRef.current * 100 * gainRef.current));
+      } else {
+        player.mute?.();
+      }
+      player.playVideo();
+    } catch { /* player not ready */ }
+  };
+
   const playTrack = async (
     track: Track,
     newQueue?: Track[],
     options?: PlayTrackOptions,
   ) => {
     const isTestTrack = isDownloadTestTrack(track);
+    // Automatic advances (natural track end) fade in; manual plays/skips
+    // start instantly at the user's volume and cancel any running fade.
+    const isAutoAdvance = autoAdvanceRef.current;
+    autoAdvanceRef.current = false;
+    if (!isAutoAdvance) {
+      fadeInRef.current = null;
+      stopGainLoop();
+      gainRef.current = 1;
+    }
     const localRecord = offlineIdsRef.current.has(track.id) || downloadManager.hasCompleted(track.id);
     let audioSrc: string | null = null;
     let audioSrcIsObjectUrl = false;
@@ -1667,13 +2006,35 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     // changes no playback or queue state.
     startPlayContext(playbackTrack);
 
+    // DJ Mode: every track starts at its famous part (hook), unless the
+    // caller asked for a specific offset. Other modes start from the top.
+    const djActive = getActiveTransition(crossfadeRef.current)?.kind === "dj";
+    const startOffset = Math.max(
+      0,
+      options?.startSeconds !== undefined
+        ? options.startSeconds
+        : djActive
+          ? getDjSegmentStart(playbackTrack.duration || 0)
+          : 0,
+    );
+    // Never skip past most of a very short track.
+    const safeStartOffset =
+      playbackTrack.duration > 20 ? Math.min(startOffset, playbackTrack.duration - 10) : 0;
+    djSegmentRef.current = djActive
+      ? {
+          trackId: playbackTrack.id,
+          start: safeStartOffset,
+          end: getDjSegmentEnd(playbackTrack.duration || 0, safeStartOffset),
+        }
+      : null;
+
     setCurrentTrack(playbackTrack);
-    setCurrentTime(0);
-    playheadRef.current = 0;
+    setCurrentTime(safeStartOffset);
+    playheadRef.current = safeStartOffset;
     cuedTrackIdRef.current = null;
     setDuration(playbackTrack.duration || 0);
     setPlaybackClock({
-      currentTime: 0,
+      currentTime: safeStartOffset,
       duration: playbackTrack.duration || 0,
     });
 
@@ -1732,10 +2093,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (audioObjectUrlRef.current) URL.revokeObjectURL(audioObjectUrlRef.current);
         audioObjectUrlRef.current = audioSrcIsObjectUrl ? audioSrc : null;
         audioEl.src = audioSrc;
+        if (safeStartOffset > 0) {
+          try { audioEl.currentTime = safeStartOffset; } catch { /* metadata not ready */ }
+        }
         audioEl.volume = isMuted ? 0 : volume;
         audioEl.playbackRate = playbackRate;
         audioPlayerRef.current.playVideo();
         setIsPlaying(true);
+        if (isAutoAdvance) beginFadeIn();
       } else {
         // Hand control back to the YouTube player (stop any offline audio first).
         if (audioEl && ytPlayerRef.current === audioPlayerRef.current) {
@@ -1750,11 +2115,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
         const player = ytPlayerRef.current;
         if (player?.loadVideoById) {
-          player.loadVideoById({ videoId: candidateId as string, startSeconds: 0 });
-          player.playVideo();
+          player.loadVideoById({ videoId: candidateId as string, startSeconds: safeStartOffset });
+          startFromGesture();
           // A new load can reset the level, so re-request the saved preference.
           applyAudioQuality();
           setIsPlaying(true);
+          if (isAutoAdvance) beginFadeIn();
         } else {
           setPlaybackError("The player is still loading. Try again in a moment.");
         }
@@ -1786,11 +2152,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // Sync the latest playTrack into its ref every render. playTrack is a plain
+  // function (not memoised), so it must not be a dependency — no dep array
+  // means this runs after every render and the ref always holds the newest
+  // closure for callbacks that call through playTrackRef.
   useEffect(() => {
     queueMicrotask(() => {
       playTrackRef.current = playTrack;
     });
-  }, [playTrack]);
+  });
 
   // The playlist Shuffle action goes through the same playTrack/queue path as
   // Play. It only randomizes the queue first and enables the shared shuffle
@@ -1814,6 +2184,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (player) {
       if (isPlaying) {
         player.pauseVideo();
+        cancelCrossfadeFade();
         setIsPlaying(false);
         // Pausing is a save point, including the exact playhead.
         persistQueueRef.current(true);
@@ -1828,7 +2199,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           ) {
             // Restored song is already cued: resume at the saved playhead.
             ytRealRef.current.seekTo(savedPosition, true);
-            ytRealRef.current.playVideo();
+            startFromGesture();
             setCurrentTime(savedPosition);
             setPlaybackClock({ currentTime: savedPosition });
             setSavedPosition(0);
@@ -1845,7 +2216,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             });
           }
         } else {
-          player.playVideo();
+          startFromGesture();
           setIsPlaying(true);
         }
       }
@@ -1924,6 +2295,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (currentTrackRef.current?.id !== first.id) {
         playTrack(first);
       } else {
+        cancelCrossfadeFade();
         ytPlayerRef.current?.seekTo?.(0, true);
         setCurrentTime(0);
         playheadRef.current = 0;
@@ -1942,6 +2314,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const seek = (seconds: number) => {
     const player = ytPlayerRef.current;
     if (player?.seekTo) {
+      // A seek cancels any fade; the ticker re-enters the fade-out zone on
+      // its own if the new position is near the end. In DJ Mode the segment
+      // restarts from the seek position on the next tick.
+      cancelCrossfadeFade();
+      djSegmentRef.current = null;
       player.seekTo(seconds, true);
       setCurrentTime(seconds);
       setPlaybackClock({ currentTime: seconds });
@@ -1959,7 +2336,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setIsMuted(vol === 0);
     const player = ytPlayerRef.current;
     if (player?.setVolume) {
-      player.setVolume(vol * 100);
+      // Mid-crossfade the engine volume is the user's volume × fade gain.
+      player.setVolume(Math.round(vol * 100 * gainRef.current));
     }
   };
 
@@ -2255,6 +2633,31 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         ];
     setSavedAlbums(updated);
     lsSet("savedAlbums", JSON.stringify(updated));
+    // Removing an album from the Library also drops the snapshot card from the
+    // owner's public artist page, so no visitor lands on a dead album link.
+    // Best effort: guests and accounts without a page simply get a 403/404.
+    if (exists) void removeArtistPageItem("albums", album.id);
+  };
+
+  // ── Save / unsave a podcast show (de-duplicated by show id) ───────────────
+  const toggleSavedPodcast = (podcast: SavedPodcast) => {
+    const exists = savedPodcasts.some((p) => p.id === podcast.id);
+    const entry: SavedPodcast = {
+      id: podcast.id,
+      title: podcast.title,
+      author: podcast.author,
+      thumbnail: podcast.thumbnail,
+      episodeCount: podcast.episodeCount,
+    };
+    const updated = exists ? savedPodcasts.filter((p) => p.id !== podcast.id) : [...savedPodcasts, entry];
+    setSavedPodcasts(updated);
+    lsSet("savedPodcasts", JSON.stringify(updated));
+
+    void postLibrary(
+      exists
+        ? { action: "unsave_podcast", savedPodcastId: podcast.id }
+        : { action: "save_podcast", savedPodcast: entry },
+    );
   };
 
   // ── Follow / unfollow an artist (de-duplicated by browseId) ───────────────
@@ -2534,7 +2937,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           title: currentTrack.title,
           artist: currentTrack.artist,
           album: currentTrack.album || "",
-          artwork: currentTrack.coverUrl ? [{ src: currentTrack.coverUrl, sizes: "512x512" }] : [],
+          // Always give the lock screen an image; a missing cover used the
+          // app's default artwork in the UI, so the OS gets the same one.
+          artwork: [
+            {
+              src: currentTrack.coverUrl || getDefaultArtworkFallbackUrl(),
+              sizes: "512x512",
+              type: "image/png",
+            },
+          ],
         })
       : null;
   }, [currentTrack]);
@@ -2550,17 +2961,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         currentTrack, isPlaying, queue, currentIndex,
         currentTime, duration, volume, isMuted,
         isShuffle, isRepeat, isResolving,
-        user, likedSongIds, playlists, savedPlaylists, savedAlbums,
+        user, likedSongIds, playlists, savedPlaylists, savedAlbums, savedPodcasts,
         followedArtists, theme, mobileExpanded, playbackRate, availableRates,
         sleepEndsAt, sleepRemainingSeconds, sleepAtEndOfSong, sleepTimerNotice,
         crossfade, setCrossfade,
+        transitionMode, setTransitionMode: setTransitionModeCb,
+        djMixEnabled: transitionMode === "dj", setDjMixEnabled,
+        djStyle: crossfadeSettings.djStyle, setDjStyle,
+        djSeconds: crossfadeSettings.djSeconds, setDjSeconds,
         setPlaybackRate, setMobileExpanded, setAppQueue, moveQueueItem, playNext,
         playTrack, playShuffledQueue, togglePlay, nextTrack, prevTrack,
         seek, setVolume, toggleMute, toggleShuffle, toggleRepeat,
         selectSleepTimer, cancelSleepTimer,
         toggleLike, updateUser, refreshLibrary, createPlaylist, addToPlaylist,
         updatePlaylist, deletePlaylist, removeFromPlaylist, toggleSavedPlaylist,
-        toggleSavedAlbum, toggleFollowArtist, setTheme,
+        toggleSavedAlbum, toggleSavedPodcast, toggleFollowArtist, setTheme,
         downloads, offlineIds, downloadProgress, downloadJobs, downloadRecords,
         downloadCollections: downloadCollectionsState,
         downloadBatches, downloadOnline, playbackError, clearPlaybackError,

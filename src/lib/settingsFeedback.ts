@@ -111,3 +111,24 @@ export function playFeedbackTick(): void {
     // A missing/blocked audio asset must never break the setting handler.
   }
 }
+
+// ── Error toast ──────────────────────────────────────────────────────────────
+// Same single slot as the success toast, with an alert tone, so a failure is
+// never silent and never mistaken for a confirmation.
+export function showToastError(message: string): void {
+  if (typeof window === "undefined" || !message) return;
+  window.dispatchEvent(
+    new CustomEvent(SETTINGS_TOAST_EVENT, { detail: { message, tone: "error" } }),
+  );
+}
+
+// ── Simple toast ────────────────────────────────────────────────────────────────
+// A brief on-screen message that auto-hides after 3 seconds.
+export function showToast(message: string): void {
+  if (typeof window === "undefined" || !message) return;
+  const container = document.createElement("div");
+  container.className = "fixed bottom-8 left-1/2 transform -translate-x-1/2 z-[9999] flex items-center gap-3 px-4 py-2 rounded-bg bg-neutral-900/90 backdrop-blur-sm shadow-md text-neutral-200 max-w-md w-full";
+  container.textContent = message;
+  document.body.appendChild(container);
+  setTimeout(() => container.remove(), 3000);
+}

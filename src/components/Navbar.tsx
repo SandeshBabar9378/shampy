@@ -67,10 +67,16 @@ export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch
     }
   };
 
-  const handleSuggestionSelect = (item: { title: string }) => {
-    // Google-style: a suggestion is a query, not a shortcut. It replaces the
-    // typed text and runs a normal search, so the user sees results and
-    // decides what to play instead of being sent straight to playback.
+  const handleSuggestionSelect = (item: { title: string; type?: string; id?: string }) => {
+    // A podcaster row is a person, not a query: open their show page
+    // directly (browseId is the podcast show id) instead of dumping the
+    // user back into generic results. Everything else stays Google-style:
+    // fill the box, run the search, let the user choose.
+    if (item.type === "podcaster" && item.id) {
+      closeSuggestions();
+      router.push(`/podcast/${item.id}`);
+      return;
+    }
     closeSuggestions();
     onSearchSubmit(item.title);
   };

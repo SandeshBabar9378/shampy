@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Play, Pause, MoreVertical, X, ListPlus, ListEnd, ListStart, Trash2, Download, DownloadCloud } from "lucide-react";
+import { Play, Pause, MoreVertical, X, ListPlus, ListEnd, ListStart, Trash2, Download, DownloadCloud, Mic2 } from "lucide-react";
 import { AnimatedHeart, AnimatedListPlus } from "@/components/animations/MotionIcons";
 import { useRouter } from "next/navigation";
 import { Track } from "@/lib/types";
@@ -12,6 +12,7 @@ import { useDownload } from "@/hooks/useDownload";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
 import { DOWNLOADS_ENABLED } from "@/lib/features";
+import { requestArtistPageAdd } from "@/lib/artistPageClient";
 
 interface TrackRowProps {
   track: Track;
@@ -215,6 +216,23 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
     closeMenus();
   };
 
+  // One broadcast: the app-level handler signs in / creates a page / posts.
+  const handleAddToArtistPage = () => {
+    const videoId = track.youtubeId || track.id;
+    requestArtistPageAdd({
+      section: "picks",
+      item: {
+        id: videoId,
+        youtubeId: videoId,
+        title: track.title,
+        artist: track.artist,
+        coverUrl: track.coverUrl,
+        duration: track.duration,
+      },
+    });
+    closeMenus();
+  };
+
   const handleCreatePlaylist = () => {
     if (typeof window !== "undefined") {
       window.dispatchEvent(
@@ -234,6 +252,16 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
     <>
       <div
         onClick={handlePlay}
+        onContextMenu={(event) => {
+          // Desktop right-click opens the same options menu as the ⋯ button.
+          event.preventDefault();
+          if (typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches) {
+            broadcastRowMenu(menuId);
+            setShowDesktopMenu(true);
+          } else {
+            setBottomSheetOpen(true);
+          }
+        }}
         style={{ animationDelay: `${Math.min(index, 14) * 26}ms` }}
         className={`card-variant-${variant % 4} group relative flex items-center justify-between px-3 py-2.5 rounded-xl transition-all select-none text-sm cursor-pointer shubhu-row-in ${
           showDesktopMenu || showPlaylistMenu ? "z-50" : ""
@@ -471,6 +499,13 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
                     </button>
                   </div>
                 )}
+                <button
+                  onClick={handleAddToArtistPage}
+                  className="w-full text-left px-2 py-1.5 rounded hover:bg-neutral-800 flex items-center gap-2 cursor-pointer"
+                >
+                  <Mic2 className="w-4 h-4" />
+                  Add to artist page
+                </button>
                 {playlistId && (
                   <button
                     onClick={handleRemoveFromPlaylist}
@@ -594,6 +629,13 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
                   >
                     <ListPlus className="w-5 h-5" />
                     <span>Add to Playlist</span>
+                  </button>
+                  <button
+                    onClick={handleAddToArtistPage}
+                    className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer"
+                  >
+                    <Mic2 className="w-5 h-5" />
+                    <span>Add to artist page</span>
                   </button>
                   <div className="sm:hidden space-y-2">
                     <button

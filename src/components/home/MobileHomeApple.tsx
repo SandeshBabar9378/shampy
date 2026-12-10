@@ -33,6 +33,7 @@ import { useImageQuality } from "@/hooks/useImageQuality";
 import { fitArtworkUrlToQuality } from "@/lib/imageQuality";
 import { EqualizerLogo } from "@/components/ui/MotionIcons";
 import { RecentlyPlayed } from "@/components/home/RecentlyPlayed";
+import { ReplaySection } from "@/components/home/ReplaySection";
 import { MOBILE_HOME_TOKENS } from "@/lib/home-tokens";
 
 interface AppleMix {
@@ -231,6 +232,9 @@ export function MobileHomeApple() {
             ))}
           </div>
         </section>
+
+        {/* Replay — calendar week / month / year recaps (signed-in listeners only) */}
+        <ReplaySection />
       </div>
     </div>
   );

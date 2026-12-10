@@ -164,11 +164,19 @@ function buildLegacyCollections(records: DownloadRecordMeta[]): DownloadCollecti
     const ordered = sortGroupRecords(rows);
     const metas = ordered.map(recordToMeta);
     const first = ordered[0];
-    const kind: DownloadCollectionKind = first.groupKind === "playlist" ? "playlist" : "album";
+    const kind: DownloadCollectionKind =
+      first.groupKind === "playlist"
+        ? "playlist"
+        : first.groupKind === "podcast"
+          ? "podcast"
+          : "album";
     collections.push({
       id,
       kind,
-      name: first.groupTitle || first.album || (kind === "playlist" ? "Playlist" : "Album"),
+      name:
+        first.groupTitle ||
+        first.album ||
+        (kind === "playlist" ? "Playlist" : kind === "podcast" ? "Podcast" : "Album"),
       artworkUrl: fallbackCover(first.coverUrl),
       trackIds: uniqueIds(metas.map((meta) => meta.id)),
       trackMetas: metas,
@@ -352,7 +360,9 @@ class DownloadCollectionStore {
     const kind: DownloadCollectionKind = hasGroup
       ? record.groupKind === "playlist"
         ? "playlist"
-        : "album"
+        : record.groupKind === "podcast"
+          ? "podcast"
+          : "album"
       : "songs";
     const next: DownloadCollectionRecord = existing
       ? {

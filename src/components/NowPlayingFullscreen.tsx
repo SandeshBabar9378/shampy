@@ -374,6 +374,7 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by track id on purpose; refetches only when the song changes
   }, [currentTrack?.id, isOpen, mode]);
 
   // Existing Roman transcript logic (same cache version and validation).

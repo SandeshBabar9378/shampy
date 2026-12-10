@@ -132,7 +132,7 @@ export function BecauseYouListened({ history }: { history: Track[] }) {
       <SectionHeader icon={Headphones} title="Because You Listened To" />
       {displayed.length > 0 ? (
         <div className={MOBILE_HOME_TOKENS.horizontalRow}>
-          {displayed.map(({ track, reason }) => (
+          {displayed.map(({ track }) => (
             <button
               key={trackKey(track)}
               type="button"

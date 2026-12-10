@@ -82,7 +82,9 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
   const [lyricsData, setLyricsData] = useState<LyricsData | null>(null);
   const [loading, setLoading] = useState(false);
   const [romanTranscripts, setRomanTranscripts] = useState<string[]>([]);
-  const [transcribing, setTranscribing] = useState(false);
+  // Setter kept for the transcription effect's loading bookkeeping; the
+  // value itself is not rendered (no spinner is bound to it today).
+  const [, setTranscribing] = useState(false);
   const [transcriptionDisabled, setTranscriptionDisabled] = useState(false);
   const [showRightQueue, setShowRightQueue] = useState(false);
   const [showSleepMenu, setShowSleepMenu] = useState(false);
@@ -162,6 +164,7 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by track id on purpose; refetches only when the song changes
   }, [currentTrack?.id, isOpen, mode]);
 
   useEffect(() => {

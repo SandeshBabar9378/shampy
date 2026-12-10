@@ -32,7 +32,7 @@ export type DownloadStatus =
   | "cancelled"
   | "unavailable";
 
-export type DownloadGroupKind = "album" | "playlist";
+export type DownloadGroupKind = "album" | "playlist" | "podcast";
 
 export interface DownloadGroupInfo {
   kind: DownloadGroupKind;

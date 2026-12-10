@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { Cloud, CloudOff, LogOut } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { AuthModal, type AuthMode } from "@/components/AuthModal";
@@ -37,6 +38,13 @@ export function AccountSection() {
               <p className="text-[11px] text-neutral-500 mt-1">
                 Liked songs, playlists, history and recommendations follow you to any device you sign in on.
               </p>
+              <Link
+                href="/u/me"
+                className="mt-2 inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold hover:underline"
+                style={{ color: "var(--theme-accent-strong)" }}
+              >
+                Your artist page
+              </Link>
             </div>
           </div>
 

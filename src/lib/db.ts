@@ -12,7 +12,7 @@ types.setTypeParser(20, (v) => parseInt(v, 10));
  * ships new DDL re-runs the (idempotent) migration instead of trusting the
  * promise a previous module instance left behind.
  */
-export const SCHEMA_VERSION = "2026-11-19-recommender-1";
+export const SCHEMA_VERSION = "2026-12-11-podcast-library";
 
 // Arbitrary but stable int32 key: serializes concurrent initializers.
 const MIGRATION_LOCK_KEY = 2_026_111_901;
@@ -111,6 +111,32 @@ const SCHEMA_SQL = `
     PRIMARY KEY (user_id, playlist_id)
   );
 
+  -- Library folders (additive, single level). A folder only *links* to a
+  -- playlist or an album; the music rows are never moved or copied, so
+  -- deleting a folder can only delete folder rows and links.
+  CREATE TABLE IF NOT EXISTS library_folders (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT lf_name_len CHECK (char_length(name) BETWEEN 1 AND 40)
+  );
+  CREATE INDEX IF NOT EXISTS idx_library_folders_user ON library_folders (user_id, created_at);
+
+  -- user_id belongs to the key: playlist/album ids from the catalogue are
+  -- shared between listeners, and one listener's folder must never block
+  -- another's. For a single listener this is still "one item, one folder".
+  CREATE TABLE IF NOT EXISTS library_folder_items (
+    folder_id TEXT NOT NULL REFERENCES library_folders(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    item_type TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, item_type, item_id),
+    CONSTRAINT lfi_type CHECK (item_type IN ('playlist', 'album'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_library_folder_items_folder ON library_folder_items (folder_id);
+
   CREATE TABLE IF NOT EXISTS followed_artists (
     user_id TEXT NOT NULL,
     browse_id TEXT NOT NULL,
@@ -119,6 +145,25 @@ const SCHEMA_SQL = `
     added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, browse_id)
   );
+
+  -- Public artist page. One row per account (user_id UNIQUE enforces it in the
+  -- database, not just in the API). The slug is frozen at creation, so renaming
+  -- a profile never breaks a shared /u/<slug> link. Additive only.
+  CREATE TABLE IF NOT EXISTS user_artist_pages (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL UNIQUE,
+    slug TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    bio TEXT,
+    cover_url TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uap_bio_len CHECK (bio IS NULL OR char_length(bio) <= 300),
+    CONSTRAINT uap_cover_https CHECK (cover_url IS NULL OR cover_url LIKE 'https://%'),
+    CONSTRAINT uap_slug_shape CHECK (slug ~ '^[a-z0-9][a-z0-9-]{2,29}$'),
+    CONSTRAINT uap_name_len CHECK (char_length(display_name) BETWEEN 2 AND 60)
+  );
+  CREATE INDEX IF NOT EXISTS idx_user_artist_pages_slug ON user_artist_pages (slug);
 
   -- Email + PIN accounts. Credentials live apart from "users" (the profile
   -- table) so a profile upsert can never touch a PIN hash.
@@ -289,6 +334,90 @@ const SCHEMA_SQL = `
     built_day TEXT,
     PRIMARY KEY (user_id, section)
   );
+  -- ── Artist page content ─────────────────────────────────────────────────
+  -- Rows the owner deliberately put on their public page. Nothing here is
+  -- auto-filled from the library. Snapshot text (title/cover) keeps a shared
+  -- page readable if the source changes; deleting the page cascades it all.
+  CREATE TABLE IF NOT EXISTS user_artist_page_items (
+    id TEXT PRIMARY KEY,
+    page_id TEXT NOT NULL REFERENCES user_artist_pages(id) ON DELETE CASCADE,
+    section TEXT NOT NULL,
+    item_type TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    subtitle TEXT,
+    cover_url TEXT,
+    duration INTEGER NOT NULL DEFAULT 0,
+    meta TEXT NOT NULL DEFAULT '{}',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uapi_section CHECK (section IN ('picks', 'playlists', 'albums', 'artist')),
+    CONSTRAINT uapi_pair CHECK (
+      (section = 'picks' AND item_type = 'song') OR
+      (section = 'playlists' AND item_type = 'playlist') OR
+      (section = 'albums' AND item_type = 'album') OR
+      (section = 'artist' AND item_type = 'artist')
+    ),
+    CONSTRAINT uapi_title CHECK (char_length(title) BETWEEN 1 AND 200),
+    CONSTRAINT uapi_cover CHECK (cover_url IS NULL OR cover_url LIKE 'https://%'),
+    CONSTRAINT uapi_duration CHECK (duration BETWEEN 0 AND 86400),
+    UNIQUE (page_id, section, item_type, item_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_uap_items_page
+    ON user_artist_page_items (page_id, section, position, created_at);
+
+  -- The artist row is a list now (up to ARTIST_SECTION_LIMITS.artist), so the
+  -- old "one artist pick per page" index is removed. Additive migration: no
+  -- existing row is deleted.
+  DROP INDEX IF EXISTS idx_uap_items_single_artist;
+
+  -- Row order (and a title column reserved for a later editing UI). Missing
+  -- rows mean "default order", so a page never needs seeding.
+  CREATE TABLE IF NOT EXISTS user_artist_page_sections (
+    page_id TEXT NOT NULL REFERENCES user_artist_pages(id) ON DELETE CASCADE,
+    section TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    title TEXT,
+    PRIMARY KEY (page_id, section),
+    CONSTRAINT uaps_section CHECK (section IN ('picks', 'playlists', 'albums', 'artist')),
+    CONSTRAINT uaps_position CHECK (position BETWEEN 0 AND 3),
+    CONSTRAINT uaps_title CHECK (title IS NULL OR char_length(title) BETWEEN 1 AND 60)
+  );
+
+  -- Artists a listener added to the Library "Artists" row. Points at a public
+  -- artist page by its frozen slug, so deleting that page removes the cards.
+  CREATE TABLE IF NOT EXISTS user_library_artists (
+    user_id TEXT NOT NULL,
+    slug TEXT NOT NULL REFERENCES user_artist_pages(slug) ON DELETE CASCADE,
+    display_name TEXT NOT NULL,
+    cover_url TEXT,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, slug)
+  );
+  CREATE INDEX IF NOT EXISTS idx_user_library_artists
+    ON user_library_artists (user_id, added_at DESC);
+
+  -- Podcasts the listener saved to their Library (YouTube Music shows).
+  -- Like saved playlists: a snapshot card, deletable from the same Library
+  -- surface. Additive only.
+  CREATE TABLE IF NOT EXISTS saved_podcasts (
+    user_id TEXT NOT NULL,
+    podcast_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    author TEXT,
+    thumbnail TEXT,
+    episode_count INTEGER DEFAULT 0,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, podcast_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_saved_podcasts_user ON saved_podcasts (user_id, added_at DESC);
+
+  -- Folders can hold podcasts too. The CHECK is dropped and re-added so older
+  -- databases gain the new value without rewriting rows.
+  ALTER TABLE library_folder_items DROP CONSTRAINT IF EXISTS lfi_type;
+  ALTER TABLE library_folder_items
+    ADD CONSTRAINT lfi_type CHECK (item_type IN ('playlist', 'album', 'podcast'));
+
 `;
 
 interface DbState {

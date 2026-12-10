@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Download, ListMusic, Play, Plus, Check, MoreVertical, X } from "lucide-react";
+import { ArrowLeft, Download, ListMusic, Play, Plus, Check, MoreVertical, X, Mic2 } from "lucide-react";
 import { AnimatedShuffle } from "@/components/animations/MotionIcons";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";
@@ -16,6 +16,7 @@ import { DownloadStatusList } from "@/components/DownloadStatusList";
 import { Track, SavedPlaylist } from "@/lib/types";
 import { getDefaultArtworkFallbackUrl, getArtworkUrlForRole } from "@/lib/artwork";
 import { DOWNLOAD_TEST_NOTE, isDownloadTestPlaylistId } from "@/lib/testDownloadProvider";
+import { requestArtistPageAdd } from "@/lib/artistPageClient";
 
 interface PlaylistTrack {
   videoId: string;
@@ -113,7 +114,14 @@ export function PlaylistView({ id }: { id: string }) {
       };
     }
 
-    fetch(`/api/playlist?id=${encodeURIComponent(id)}`)
+    // Playlists made inside the app (`pl_…`) live in our database, not in the
+    // YouTube browse proxy, so visitors opening one from a public artist page
+    // need the local read endpoint. Everything else keeps using the proxy.
+    const endpoint = id.startsWith("pl_")
+      ? `/api/user-playlist?id=${encodeURIComponent(id)}`
+      : `/api/playlist?id=${encodeURIComponent(id)}`;
+
+    fetch(endpoint)
       .then(async (res) => {
         if (!res.ok) {
           const body: { error?: string } = await res.json().catch(() => ({}));
@@ -156,6 +164,22 @@ export function PlaylistView({ id }: { id: string }) {
 
   const handleToggleSave = () => {
     if (savedPlaylistPayload) toggleSavedPlaylist(savedPlaylistPayload);
+    setShowHeaderMenu(false);
+  };
+
+  // The global handler owns sign-in / page creation / the actual POST.
+  const handleAddToArtistPage = () => {
+    if (!playlist || isTestPlaylist) return;
+    requestArtistPageAdd({
+      section: "playlists",
+      item: {
+        id: playlist.id,
+        title: playlist.title,
+        author: playlist.author,
+        coverUrl: getArtworkUrlForRole(playlist.thumbnail, "large") || undefined,
+        trackCount: playlist.trackCount || tracks.length,
+      },
+    });
     setShowHeaderMenu(false);
   };
 
@@ -313,8 +337,8 @@ export function PlaylistView({ id }: { id: string }) {
                   )}
                 </div>
 
-                {/* Header three-dot menu (right side; laptop only) */}
-                <div className="hidden md:block absolute top-4 right-4">
+                {/* Header three-dot menu: tap on phones, hover/click on desktop */}
+                <div className="absolute right-3 top-3 z-20 sm:right-4 sm:top-4">
                   <button
                     onClick={() => setShowHeaderMenu((value) => !value)}
                     className="p-2 text-neutral-400 hover:text-white transition-colors cursor-pointer rounded-full hover:bg-white/10"
@@ -328,10 +352,10 @@ export function PlaylistView({ id }: { id: string }) {
                         className="fixed inset-0 z-30"
                         onClick={() => setShowHeaderMenu(false)}
                       />
-                      <div className="absolute right-0 top-11 w-52 bg-neutral-900 border border-neutral-800 rounded-lg shadow-xl p-1 z-40 flex flex-col text-xs text-neutral-200">
+                      <div className="fixed inset-x-0 bottom-0 z-40 flex flex-col rounded-t-2xl border-t border-neutral-800 bg-neutral-950 p-2 pb-[max(12px,env(safe-area-inset-bottom))] text-sm text-neutral-200 shadow-2xl sm:inset-x-auto sm:bottom-auto sm:right-8 sm:top-24 sm:w-56 sm:rounded-xl sm:border sm:p-1 sm:text-xs">
                         <button
                           onClick={handleToggleSave}
-                          className="w-full text-left px-2 py-1.5 rounded hover:bg-neutral-800 flex items-center gap-2 cursor-pointer"
+                          className="flex min-h-11 w-full items-center gap-2 rounded px-2 text-left hover:bg-neutral-800 cursor-pointer sm:min-h-0 sm:py-1.5"
                         >
                           {isSaved ? (
                             <>
@@ -345,6 +369,15 @@ export function PlaylistView({ id }: { id: string }) {
                             </>
                           )}
                         </button>
+                        {!isTestPlaylist && (
+                          <button
+                            onClick={handleAddToArtistPage}
+                            className="flex min-h-11 w-full items-center gap-2 rounded px-2 text-left hover:bg-neutral-800 cursor-pointer sm:min-h-0 sm:py-1.5"
+                          >
+                            <Mic2 className="w-4 h-4" />
+                            Add to artist page
+                          </button>
+                        )}
                       </div>
                     </>
                   )}

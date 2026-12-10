@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { ArrowLeft, Disc3, Download, ListMusic, Play, Check, Plus, MoreVertical, X } from "lucide-react";
+import { ArrowLeft, Disc3, Download, Play, Check, Plus, MoreVertical, Mic2 } from "lucide-react";
 import { AnimatedShuffle } from "@/components/animations/MotionIcons";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";
@@ -14,6 +14,7 @@ import { DownloadStatusList } from "@/components/DownloadStatusList";
 import { Track } from "@/lib/types";
 import { getDefaultArtworkFallbackUrl, getArtworkUrlForRole } from "@/lib/artwork";
 import { getDownloadTestAlbum } from "@/lib/testDownloadProvider";
+import { requestArtistPageAdd } from "@/lib/artistPageClient";
 
 const TEST_ALBUM_ID = "download-test-samples";
 
@@ -77,6 +78,7 @@ export function AlbumView({ id }: { id: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
+  const [showHeaderMenu, setShowHeaderMenu] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -171,6 +173,23 @@ export function AlbumView({ id }: { id: string }) {
       trackCount: album.tracks.length,
     });
     return isAlbumSaved ? "Removed from Library" : "Added to Library";
+  };
+
+  // Same global handler as songs and playlists: sign-in / create / POST.
+  const handleAddToArtistPage = () => {
+    if (!album) return;
+    requestArtistPageAdd({
+      section: "albums",
+      item: {
+        id,
+        browseId: id,
+        title: album.title,
+        artist: album.author,
+        coverUrl: getArtworkUrlForRole(album.thumbnail, "large") || undefined,
+        trackCount: album.tracks.length,
+      },
+    });
+    setShowHeaderMenu(false);
   };
 
   const totalMinutes = Math.round(tracks.reduce((sum, track) => sum + (track.duration || 0), 0) / 60);
@@ -276,6 +295,32 @@ export function AlbumView({ id }: { id: string }) {
                     <span> • </span>
                     <span>{tracks.length} songs</span>
                   </p>
+                </div>
+
+                {/* Header three-dot: tap on phones, click on desktop */}
+                <div className="absolute right-3 top-3 z-20 sm:right-4 sm:top-4">
+                  <button
+                    onClick={() => setShowHeaderMenu((value) => !value)}
+                    className="grid h-11 w-11 place-items-center rounded-full text-neutral-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+                    aria-label="Album options"
+                    aria-expanded={showHeaderMenu}
+                  >
+                    <MoreVertical className="w-5 h-5" />
+                  </button>
+                  {showHeaderMenu && (
+                    <>
+                      <div className="fixed inset-0 z-30" onClick={() => setShowHeaderMenu(false)} />
+                      <div className="fixed inset-x-0 bottom-0 z-40 flex flex-col rounded-t-2xl border-t border-neutral-800 bg-neutral-950 p-2 pb-[max(12px,env(safe-area-inset-bottom))] text-sm text-neutral-200 shadow-2xl sm:inset-x-auto sm:bottom-auto sm:right-8 sm:top-24 sm:w-56 sm:rounded-xl sm:border sm:p-1 sm:text-xs">
+                        <button
+                          onClick={handleAddToArtistPage}
+                          className="flex min-h-11 w-full items-center gap-2 rounded px-2 text-left hover:bg-neutral-800 cursor-pointer sm:min-h-0 sm:py-1.5"
+                        >
+                          <Mic2 className="w-4 h-4" />
+                          Add to artist page
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 

@@ -6,6 +6,8 @@ import {
   getDefaultArtworkFallbackUrl,
 } from "@/lib/artwork";
 import type { DataMode } from "@/lib/dataMode";
+import { query } from "@/lib/db";
+import { ARTIST_SEARCH_INLINE_LIMIT } from "@/lib/artistPageContent";
 
 interface FormattedSearchResult {
   videoId: string;
@@ -96,6 +98,32 @@ interface MusicShelfRenderer {
 type JsonObject = Record<string, unknown>;
 
 const SEARCH_URL = "https://music.youtube.com/youtubei/v1/search";
+
+/**
+ * Public artist pages that match the query. These are our own rows, so a page
+ * stays discoverable even when the catalogue has never heard of it.
+ */
+async function loadArtistPages(q: string): Promise<{ slug: string; displayName: string; coverUrl: string | null }[]> {
+  const trimmed = q.trim();
+  if (trimmed.length < 2) return [];
+  try {
+    const rows = await query<{ slug: string; display_name: string; cover_url: string | null }>(
+      `SELECT slug, display_name, cover_url
+         FROM user_artist_pages
+        WHERE strpos(lower(display_name), lower($1)) > 0
+           OR strpos(lower(slug), lower($1)) > 0
+        ORDER BY (lower(slug) = lower($1)) DESC,
+                 (left(lower(display_name), length($1)) = lower($1)) DESC,
+                 updated_at DESC
+        LIMIT $2`,
+      [trimmed, ARTIST_SEARCH_INLINE_LIMIT],
+    );
+    return rows.map((row) => ({ slug: row.slug, displayName: row.display_name, coverUrl: row.cover_url }));
+  } catch (err) {
+    console.error("API /search artist pages error:", err);
+    return [];
+  }
+}
 const MAX_RESULTS = 50;
 
 function fitResultThumbnails<T extends { thumbnail: string }>(
@@ -444,6 +472,55 @@ function parseAlbumItem(value: unknown): FormattedAlbum | null {
   };
 }
 
+/** Lower-case, punctuation-free text, so "Insaan?" and "insaan" compare equal. */
+function normalizeText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N} ]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Album relevance: an exact title beats a title prefix, which beats a word
+ * match, which beats a loose substring. Albums by an artist that also sang in
+ * the song results get a boost, so "tadipaar" puts MC Stan's album first.
+ */
+function albumScore(query: string, album: FormattedAlbum, songArtists: Set<string>): number {
+  const q = normalizeText(query);
+  if (!q) return 0;
+  const title = normalizeText(album.title);
+  const artist = normalizeText(album.artist);
+  let score = 0;
+
+  if (title === q) score += 100;
+  else if (title.startsWith(q)) score += 60;
+  else if (new RegExp(`(^| )${escapeRegExp(q)}($| )`).test(title)) score += 45;
+  else if (title.includes(q)) score += 20;
+
+  if (artist === q) score += 40;
+  else if (artist.includes(q)) score += 15;
+  if (artist && songArtists.has(artist)) score += 30;
+
+  return score;
+}
+
+/** Best match first; equal scores keep YouTube's own order. */
+function rankAlbums(
+  albums: FormattedAlbum[],
+  query: string,
+  songArtists: Set<string>,
+): FormattedAlbum[] {
+  return albums
+    .map((album, index) => ({ album, index, score: albumScore(query, album, songArtists) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map((entry) => entry.album);
+}
+
 function browseItemsOf(sections: unknown[]): unknown[] {
   const items: unknown[] = [];
 
@@ -568,7 +645,7 @@ export async function GET(req: NextRequest) {
 
   try {
     if (!q.trim()) {
-      return NextResponse.json({ tracks: [], playlists: [], artists: [], albums: [], topResult: null });
+      return NextResponse.json({ tracks: [], playlists: [], artists: [], albums: [], artistPages: [], topResult: null });
     }
 
     const results: FormattedSearchResult[] = [];
@@ -638,8 +715,18 @@ export async function GET(req: NextRequest) {
       playlists.push(p);
     }
     const artists = artistData ? parseBrowseList(artistData, parseArtistItem, entityLimit) : [];
-    const albums = albumData ? parseBrowseList(albumData, parseAlbumItem, entityLimit) : [];
+    // The song results tell us who the query is really about; those artists'
+    // albums must come first, not whichever album YouTube happened to list.
+    const songArtists = new Set(
+      deduplicated.slice(0, 10).map((track) => normalizeText(track.artist)).filter(Boolean),
+    );
+    const albums = rankAlbums(
+      albumData ? parseBrowseList(albumData, parseAlbumItem, entityLimit) : [],
+      q,
+      songArtists,
+    );
     const topResult = unfilteredData ? topResultOf(unfilteredData) : null;
+    const artistPages = await loadArtistPages(q);
 
     console.log(
       `[api/search] query="${q}" shelves=${shelves} songsParsed=${results.length} songsReturned=${deduplicated.length} playlists=${playlists.length} artists=${artists.length} albums=${albums.length}`,
@@ -650,6 +737,7 @@ export async function GET(req: NextRequest) {
       playlists: fitResultThumbnails(playlists, mode),
       artists: fitResultThumbnails(artists, mode),
       albums: fitResultThumbnails(albums, mode),
+      artistPages,
       topResult: topResult
         ? { ...topResult, thumbnail: fitArtworkUrlToMode(topResult.thumbnail, mode) }
         : null,
@@ -657,7 +745,7 @@ export async function GET(req: NextRequest) {
   } catch (error) {
     console.error("API /search error:", error);
     return NextResponse.json(
-      { tracks: [], playlists: [], artists: [], albums: [], topResult: null },
+      { tracks: [], playlists: [], artists: [], albums: [], artistPages: [], topResult: null },
       { status: 500 },
     );
   }

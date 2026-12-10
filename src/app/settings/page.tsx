@@ -23,6 +23,7 @@ import {
   Layers,
   Headphones,
   Volume2,
+  AudioLines,
   type LucideIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -32,6 +33,8 @@ import { useImageQuality, type ImageQuality } from "@/hooks/useImageQuality";
 import { useAudioQuality, type AudioQuality } from "@/hooks/useAudioQuality";
 import { useHomeMode } from "@/hooks/useHomeMode";
 import { useFeedbackSound } from "@/hooks/useFeedbackSound";
+import { usePodcastsEnabled } from "@/hooks/usePodcastsEnabled";
+import { TransitionControls } from "@/components/settings/TransitionControls";
 import { playFeedbackTick, showSettingSaved } from "@/lib/settingsFeedback";
 import { AVATAR_OPTIONS } from "@/lib/avatars";
 import { AccountSection } from "@/components/AccountSection";
@@ -62,6 +65,7 @@ const THEMES: { id: ThemeId; name: string; description: string; swatch: string }
 const NAV: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "install", label: "Get the app", icon: Smartphone },
   { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "playback", label: "Playback", icon: AudioLines },
   { id: "data", label: "Data usage", icon: Gauge },
   { id: "profile", label: "Your profile", icon: Sparkles },
 ];
@@ -277,6 +281,57 @@ function FeedbackSoundRow({
   );
 }
 
+/** "Show Podcasts" switch. Default OFF — most listeners don't use podcasts.
+ *  ON reveals the Podcasts sidebar entry + search section. Library and
+ *  saved shows are never affected either way. */
+function PodcastsRow({
+  enabled,
+  onToggle,
+}: {
+  enabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={enabled}
+      onClick={onToggle}
+      className="flex w-full items-center gap-3 rounded-2xl border border-neutral-800/80 bg-neutral-950/40 p-3 text-left transition-all active:scale-[0.99] cursor-pointer"
+    >
+      <span
+        className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${
+          enabled
+            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
+            : "border-neutral-800 bg-neutral-900/60 text-neutral-500"
+        }`}
+      >
+        <AudioLines className="h-4 w-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-semibold text-neutral-200">Podcasts</span>
+        <span className="mt-0.5 block text-[11px] leading-snug text-neutral-500">
+          {enabled
+            ? "ON hai — sidebar aur search mein Podcasts dikhenge. Search karke shows save bhi kar sakte ho."
+            : "OFF hai — Podcasts chhupe rahenge. ON karke search aur save kar sakte ho. Library filter aur saved shows waise hi rahenge."}
+        </span>
+      </span>
+      <span
+        aria-hidden="true"
+        className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border transition-colors ${
+          enabled ? "border-emerald-400 bg-emerald-500/80" : "border-neutral-700 bg-neutral-800"
+        }`}
+      >
+        <span
+          className={`absolute h-4 w-4 rounded-full bg-white shadow transition-transform ${
+            enabled ? "translate-x-[1.15rem]" : "translate-x-1"
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
 export default function SettingsPage() {
   const router = useRouter();
   const { user, updateUser } = usePlayer();
@@ -285,6 +340,7 @@ export default function SettingsPage() {
   const { quality: audioQuality, setQuality: setAudioQuality } = useAudioQuality();
   const { mode: homeMode, setMode: setHomeMode } = useHomeMode();
   const { enabled: feedbackSound, setEnabled: setFeedbackSound } = useFeedbackSound();
+  const { enabled: podcastsEnabled, setEnabled: setPodcastsEnabled } = usePodcastsEnabled();
   const { installed, canPrompt, ios } = useInstallState();
   const [username, setUsername] = useState("");
   const [selectedAvatar, setSelectedAvatar] = useState(AVATAR_OPTIONS[0]);
@@ -379,6 +435,12 @@ export default function SettingsPage() {
     // silent because the preference is already off at that point.
     if (next) playFeedbackTick();
     showSettingSaved(next ? "Sound on" : "Sound off");
+  };
+
+  const handlePodcastsToggle = () => {
+    const next = !podcastsEnabled;
+    setPodcastsEnabled(next);
+    announce(next ? "Podcasts on — search aur sidebar mein dikhenge" : "Podcasts off — Library waise hi rahegi");
   };
 
   const handleCancel = () => {
@@ -617,9 +679,20 @@ export default function SettingsPage() {
                 })}
               </div>
               <p className="mt-3 text-[11px] text-neutral-500">{currentTheme.description}</p>
-              <div className="mt-3">
+              <div className="mt-3 space-y-2">
                 <FeedbackSoundRow enabled={feedbackSound} onToggle={handleFeedbackSoundToggle} />
+                <PodcastsRow enabled={podcastsEnabled} onToggle={handlePodcastsToggle} />
               </div>
+            </MobileCard>
+
+            {/* Playback / crossfade */}
+            <MobileCard
+              id="playback"
+              icon={<AudioLines className="h-5 w-5" />}
+              title="Playback"
+              subtitle="Crossfade ya DJ Mix — ek time par sirf ek, chaaho toh dono OFF"
+            >
+              <TransitionControls onAnnounce={announce} />
             </MobileCard>
 
             {/* Data usage / image quality */}
@@ -1113,9 +1186,20 @@ export default function SettingsPage() {
                     );
                   })}
                 </div>
-                <div className="mt-4">
+                <div className="mt-4 space-y-2">
                   <FeedbackSoundRow enabled={feedbackSound} onToggle={handleFeedbackSoundToggle} />
+                  <PodcastsRow enabled={podcastsEnabled} onToggle={handlePodcastsToggle} />
                 </div>
+              </SectionCard>
+
+              {/* Playback / crossfade */}
+              <SectionCard
+                id="playback"
+                icon={<AudioLines className="h-5 w-5" />}
+                title="Playback"
+                description="Crossfade ya DJ Mix — ek time par sirf ek, chaaho toh dono OFF"
+              >
+                <TransitionControls onAnnounce={announce} />
               </SectionCard>
 
               {/* Data usage / image quality */}

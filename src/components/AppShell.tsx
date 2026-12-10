@@ -8,6 +8,7 @@ import { Player } from "@/components/Player";
 import { RightPanel } from "@/components/RightPanel";
 import { UserProfileModal } from "@/components/UserProfileModal";
 import { CreatePlaylistModal } from "@/components/CreatePlaylistModal";
+import { ArtistPageQuickAdd } from "@/components/artist-page/ArtistPageQuickAdd";
 import { AppShellContext, type AppShellContextValue } from "@/context/AppShellContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { markImageQualityHydrated } from "@/lib/imageQuality";
@@ -336,6 +337,8 @@ export function AppShell({
           isOpen={isProfileOpen}
           onClose={() => setIsProfileOpen(false)}
         />
+
+        <ArtistPageQuickAdd />
 
         <CreatePlaylistModal
           key={`create-${isCreatePlaylistOpen}`}

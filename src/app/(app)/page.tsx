@@ -23,6 +23,9 @@ import {
   ArrowLeft,
   Check,
   GripVertical,
+  Folder,
+  Disc3,
+  Podcast as PodcastIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -32,7 +35,7 @@ import { PlaylistCard } from "@/components/PlaylistCard";
 import { CreatePlaylistModal } from "@/components/CreatePlaylistModal";
 import { useAppShell } from "@/context/AppShellContext";
 import { usePlayer } from "@/context/PlayerContext";
-import type { Playlist, SavedAlbum, SavedPlaylist, Track } from "@/lib/types";
+import type { Playlist, SavedAlbum, SavedPlaylist, SavedPodcast, Track } from "@/lib/types";
 import { FEATURED_PLAYLISTS, CURATED_TRACKS } from "@/lib/musicProvider";
 import { useDominantColor } from "@/hooks/useDominantColor";
 import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
@@ -43,8 +46,24 @@ import { MobileHome } from "@/components/home/MobileHome";
 import { MobileHomeOld } from "@/components/home/MobileHomeOld";
 import { MobileHomeApple } from "@/components/home/MobileHomeApple";
 import { useHomeMode } from "@/hooks/useHomeMode";
+import { usePodcastsEnabled, getActivePodcastsEnabled } from "@/hooks/usePodcastsEnabled";
 import { useLibraryPlaylistReorder } from "@/hooks/useLibraryPlaylistReorder";
+import { FolderCard } from "@/components/library/FolderCard";
+import { FolderSheet } from "@/components/library/FolderSheet";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { MenuPortal } from "@/components/MenuPortal";
+import { SectionCardMenu } from "@/components/library/SectionCardMenu";
+import { LibraryArtistsRow } from "@/components/library/LibraryArtistsRow";
+import { AddArtistModal, type LibraryArtist } from "@/components/library/AddArtistModal";
+import { ArtistPageEditor } from "@/components/artist-page/ArtistPageEditor";
+import { ARTIST_PAGE_CHANGED_EVENT } from "@/lib/artistPageClient";
+import { AuthModal } from "@/components/AuthModal";
+import { folderItemKey, type FolderItemType, type LibraryFolder } from "@/lib/libraryFolders";
 import { TopSongsCoverflow } from "@/components/home/TopSongsCoverflow";
+import { ReplaySection } from "@/components/home/ReplaySection";
+import { PullToRefreshVinyl } from "@/components/home/PullToRefreshVinyl";
+import { usePullToRefresh } from "@/hooks/usePullToRefresh";
+import { SPARKLE_EVENT } from "@/lib/sparkle";
 import { DOWNLOAD_TEST_NOTE } from "@/lib/testDownloadProvider";
 import { readCachedHomeChart, writeCachedHomeChart } from "@/lib/homeChart";
 import { getDefaultArtworkFallbackUrl, getTrackArtworkFallbackUrl, getTrackArtworkUrl, getYouTubeArtworkUrl, normalizeArtworkUrl } from "@/lib/artwork";
@@ -55,7 +74,11 @@ const LIBRARY_CHIPS = [
   { key: "playlists", label: "Playlists" },
   { key: "artists", label: "Artists" },
   { key: "albums", label: "Albums" },
+  { key: "podcasts", label: "Podcasts" },
+  { key: "folders", label: "Folders" },
 ] as const;
+
+type LibraryFilterKey = "playlists" | "artists" | "albums" | "podcasts" | "folders";
 
 /** These Library cards keep their place on every device, in this order. */
 const LIBRARY_FIXED_IDS = ["fixed:liked", "fixed:recent", "fixed:downloads"] as const;
@@ -75,7 +98,8 @@ type LibraryEntry =
     }
   | { kind: "playlist"; id: string; name: string; playlist: Playlist; href: string }
   | { kind: "saved"; id: string; name: string; saved: SavedPlaylist; href: string }
-  | { kind: "album"; id: string; name: string; album: SavedAlbum; href: string };
+  | { kind: "album"; id: string; name: string; album: SavedAlbum; href: string }
+  | { kind: "podcast"; id: string; name: string; podcast: SavedPodcast; href: string };
 
 type LibraryApiTrack = {
   videoId?: string;
@@ -85,6 +109,25 @@ type LibraryApiTrack = {
   thumbnail?: string;
   duration?: number;
 };
+
+/** A Library card's identity inside a folder, or null for the fixed cards. */
+function folderItemOfEntry(entry: LibraryEntry): { type: FolderItemType; id: string } | null {
+  if (entry.kind === "playlist") return { type: "playlist", id: entry.playlist.id };
+  if (entry.kind === "saved") return { type: "playlist", id: entry.saved.id };
+  if (entry.kind === "album") return { type: "album", id: entry.album.id };
+  if (entry.kind === "podcast") return { type: "podcast", id: entry.podcast.id };
+  return null;
+}
+
+/** One cover for the folder card's 2×2 collage, or null when it has none. */
+function coverOfEntry(entry: LibraryEntry | undefined): string | null {
+  if (!entry) return null;
+  if (entry.kind === "playlist") return entry.playlist.coverUrl || null;
+  if (entry.kind === "saved") return entry.saved.thumbnail || null;
+  if (entry.kind === "album") return entry.album.thumbnail || null;
+  if (entry.kind === "podcast") return entry.podcast.thumbnail || null;
+  return null;
+}
 
 const LANGUAGE_PLAYLIST_MAP: Record<string, string[]> = {
   Hindi: [
@@ -145,10 +188,34 @@ const SearchResultRow = React.memo(function SearchResultRow({
 export default function Home() {
   const router = useRouter();
   const { currentView, setCurrentView, goBack, backLabel, searchQuery, setSearchQuery, searchSubmitNonce, submitSearch, openCreatePlaylist } = useAppShell();
-  const { user, playlists, savedPlaylists, savedAlbums, likedSongIds, followedArtists, playTrack, playShuffledQueue, playNext, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks } = usePlayer();
+  const { user, playlists, savedPlaylists, savedAlbums, savedPodcasts, likedSongIds, followedArtists, playTrack, playShuffledQueue, playNext, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks, refreshLibrary } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
   const { mode: homeMode } = useHomeMode();
+  // Podcasts discovery is opt-in (Settings). Off = no podcast fetch and no
+  // Podcasts search section; Library/save paths stay untouched either way.
+  const { enabled: podcastsEnabled } = usePodcastsEnabled();
+
+  // Pull-to-refresh: a touch pull from the very top of the Home viewport. The
+  // hook refuses to engage anywhere else, so normal scrolling is untouched, and
+  // it is disabled outside Home. Mouse drag stays off on purpose (no pointer
+  // listeners), which keeps desktop exactly as it was.
+  const homeScrollerRef = useRef<HTMLElement | null>(null);
+  const handlePullRefresh = useCallback(async () => {
+    await refreshLibrary();
+    // The same signal the player already uses to tell Home its data moved on;
+    // the mix rows and Replay listen for it and refetch.
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("storage"));
+      // Pull-to-refresh gets the same sparkle a page reload shows.
+      window.dispatchEvent(new Event(SPARKLE_EVENT));
+    }
+  }, [refreshLibrary]);
+  const pullRefresh = usePullToRefresh({
+    scrollerRef: homeScrollerRef,
+    enabled: currentView === "home",
+    onRefresh: handlePullRefresh,
+  });
   // Low mode turns off the automatic next-track (Smart Queue) prefetch.
   // Memoized so TrackRow props and callbacks stay referentially stable.
   const playOptions = useMemo(
@@ -167,14 +234,34 @@ export default function Home() {
 
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [searchArtists, setSearchArtists] = useState<{ name: string; image: string; browseId: string }[]>([]);
+  const [searchArtistPages, setSearchArtistPages] = useState<
+    { slug: string; displayName: string; coverUrl: string | null }[]
+  >([]);
   const [searchAlbums, setSearchAlbums] = useState<{ title: string; artist: string; cover: string; browseId: string }[]>([]);
   const [searchPlaylists, setSearchPlaylists] = useState<{ browseId: string; title: string; author: string; thumbnail: string; isCommunity?: boolean }[]>([]);
+  const [searchPodcasts, setSearchPodcasts] = useState<{ browseId: string; title: string; author: string; thumbnail: string }[]>([]);
+
+  // Toggling Podcasts off must also drop any podcast results already in
+  // state from an earlier enabled search — otherwise the search page keeps
+  // showing the old "Podcasts" section until the next query runs.
+  useEffect(() => {
+    if (!podcastsEnabled) setSearchPodcasts([]);
+  }, [podcastsEnabled]);
+  // Podcasts hub page (sidebar "Podcasts" view): podcasters rail + shelves,
+  // loaded lazily only when that view opens and the feature is enabled.
+  const [podcastHub, setPodcastHub] = useState<{
+    podcasters: { browseId: string; title: string; author: string; thumbnail: string }[];
+    shelves: { key: string; title: string; shows: { browseId: string; title: string; author: string; thumbnail: string }[] }[];
+  } | null>(null);
+  const [podcastHubLoading, setPodcastHubLoading] = useState(false);
+  const [podcastHubLoadedFor, setPodcastHubLoadedFor] = useState(false);
   const [communityHomePlaylists, setCommunityHomePlaylists] = useState<{ browseId: string; title: string; author: string; thumbnail: string; isCommunity?: boolean }[]>([]);
   const [searchTopResult, setSearchTopResult] = useState<Track | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const searchRequestRef = useRef<AbortController | null>(null);
   const searchRequestIdRef = useRef(0);
   const lastSubmittedSearchRef = useRef<{ query: string; nonce: number } | null>(null);
+
 
   const [homeTracks, setHomeTracks] = useState<Track[]>(CURATED_TRACKS);
   const [recommendations, setRecommendations] = useState<Track[]>([]);
@@ -189,10 +276,257 @@ export default function Home() {
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [recentlyPlayed, setRecentlyPlayed] = useState<Track[]>([]);
   const [languagePreference, setLanguagePreference] = useState<string>("Hindi");
+
+  useEffect(() => {
+    if (currentView !== "podcasts" || !podcastsEnabled || podcastHubLoadedFor) return;
+    let cancelled = false;
+    setPodcastHubLoading(true);
+    const signals = (() => {
+      try {
+        return {
+          queries: JSON.parse(window.localStorage.getItem("shubhu_search_history") || "[]") as string[],
+        };
+      } catch {
+        return { queries: [] as string[] };
+      }
+    })();
+    const qs = new URLSearchParams({ hub: "1" });
+    if (signals.queries.length > 0) qs.set("q", signals.queries.slice(0, 6).join("|"));
+    if (languagePreference) qs.set("lang", languagePreference);
+    if (followedArtists.length > 0) qs.set("follow", followedArtists.map((a) => a.name).slice(0, 8).join("|"));
+    if (savedPodcasts.length > 0) {
+      qs.set("saved", savedPodcasts.map((p) => `${p.author}::${p.title}`).slice(0, 8).join("|"));
+    }
+    // Taste hints from liked/recent artists nudge the hub too.
+    const hints = [...likedTracks, ...recentlyPlayed]
+      .map((track) => track.artist)
+      .filter(Boolean)
+      .slice(0, 6);
+    if (hints.length > 0) qs.set("hints", hints.join("|"));
+    fetch(`/api/podcast?${qs.toString()}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: {
+        podcasters?: { browseId: string; title: string; author: string; thumbnail: string }[];
+        shelves?: { key: string; title: string; shows: { browseId: string; title: string; author: string; thumbnail: string }[] }[];
+      } | null) => {
+        if (cancelled) return;
+        setPodcastHub({
+          podcasters: Array.isArray(data?.podcasters) ? data.podcasters : [],
+          shelves: Array.isArray(data?.shelves) ? data.shelves : [],
+        });
+        setPodcastHubLoadedFor(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPodcastHub({ podcasters: [], shelves: [] });
+          setPodcastHubLoadedFor(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPodcastHubLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentView, podcastsEnabled, podcastHubLoadedFor, followedArtists, savedPodcasts, languagePreference, likedTracks, recentlyPlayed]);
   const [mounted, setMounted] = useState(false);
   // Phone Library filters: tapping chips narrows the view; none selected = All.
-  const [libraryFilters, setLibraryFilters] = useState<Array<"playlists" | "artists" | "albums">>([]);
+  const [libraryFilters, setLibraryFilters] = useState<LibraryFilterKey[]>([]);
   const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
+  // Library "Artists" row: public artist pages this account added, newest first.
+  const [libraryArtists, setLibraryArtists] = useState<LibraryArtist[]>([]);
+  const [addArtistOpen, setAddArtistOpen] = useState(false);
+  const [artistAuthOpen, setArtistAuthOpen] = useState(false);
+  // "+" card opens the same editor used on /u/me; a guest signs in first and
+  // then gets the same intent back, so nothing is lost across the modal.
+  const [artistEditorOpen, setArtistEditorOpen] = useState(false);
+  const [pendingArtistAuth, setPendingArtistAuth] = useState<"create" | "add" | null>(null);
+  const hasOwnArtistPage = useMemo(
+    () => libraryArtists.some((artist) => artist.isOwner),
+    [libraryArtists],
+  );
+
+  // ── Library folders (single level) ────────────────────────────────────────
+  // The server owns folders and their links; this list is refetched when the
+  // Library opens and after every change. Items with a link are hidden at the
+  // top level and shown inside their folder instead.
+  const [libraryFolders, setLibraryFolders] = useState<LibraryFolder[]>([]);
+  const [folderSheetFor, setFolderSheetFor] = useState<{ type: FolderItemType; id: string; name: string } | null>(
+    null,
+  );
+  const [folderBusy, setFolderBusy] = useState(false);
+  // Folder marked for deletion; the in-app dialog asks before it is removed.
+  const [folderToDelete, setFolderToDelete] = useState<{ id: string; name: string } | null>(null);
+  // Folder-card actions menu (3-dot, right-click or the folder header button).
+  const [folderCardMenu, setFolderCardMenu] = useState<{ x: number; y: number; folderId: string } | null>(
+    null,
+  );
+  // Artist cards use the same custom menu as playlists: no browser menu.
+  const [artistMenu, setArtistMenu] = useState<{ x: number; y: number; name: string; href: string } | null>(
+    null,
+  );
+  const folderItemOwners = useMemo(() => {
+    const owners = new Map<string, string>();
+    for (const folder of libraryFolders) {
+      for (const item of folder.items) owners.set(folderItemKey(item.type, item.id), folder.id);
+    }
+    return owners;
+  }, [libraryFolders]);
+
+  const loadLibraryFolders = useCallback(async () => {
+    const userId = user?.id;
+    if (!userId) {
+      setLibraryFolders([]);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/library-folders?userId=${encodeURIComponent(userId)}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as { folders?: LibraryFolder[] } | null;
+      const folders = data?.folders;
+      setLibraryFolders(Array.isArray(folders) ? folders : []);
+    } catch {
+      /* keep the current list; the next visit retries */
+    }
+  }, [user?.id]);
+
+  const loadLibraryArtists = useCallback(async (): Promise<LibraryArtist[] | null> => {
+    const userId = user?.id;
+    if (!userId) {
+      setLibraryArtists([]);
+      return [];
+    }
+    try {
+      const res = await fetch("/api/library/artists", { cache: "no-store" });
+      if (!res.ok) {
+        if (res.status === 403) setLibraryArtists([]);
+        return null;
+      }
+      const data = (await res.json()) as { artists?: LibraryArtist[] } | null;
+      const artists = Array.isArray(data?.artists) ? data!.artists : [];
+      setLibraryArtists(artists);
+      return artists;
+    } catch {
+      /* keep the current row; the next visit retries */
+      return null;
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void loadLibraryArtists();
+  }, [loadLibraryArtists]);
+
+  // After sign-in, resume whatever the guest clicked: create a page or add one.
+  useEffect(() => {
+    if (!user?.email || !pendingArtistAuth) return;
+    const intent = pendingArtistAuth;
+    setPendingArtistAuth(null);
+    setArtistAuthOpen(false);
+    if (intent === "add") {
+      setAddArtistOpen(true);
+      return;
+    }
+    // Create: skip the editor when this account already has a page. The fresh
+    // row then shows the page card instead of the "+" card.
+    void (async () => {
+      const artists = await loadLibraryArtists();
+      if (artists?.some((artist) => artist.isOwner)) return;
+      setArtistEditorOpen(true);
+    })();
+  }, [loadLibraryArtists, pendingArtistAuth, user?.email]);
+
+  const postLibraryFolders = async (payload: Record<string, unknown>): Promise<boolean> => {
+    try {
+      const res = await fetch("/api/library-folders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user?.id, ...payload }),
+      });
+      if (!res.ok) return false;
+      await loadLibraryFolders();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const inLibraryOrFolder = currentView === "library" || currentView.startsWith("folder:");
+  // Opening the Library (or a page change elsewhere) refreshes the row, so a
+  // page made on /u/me replaces the "+" card without a reload.
+  useEffect(() => {
+    if (!inLibraryOrFolder) return;
+    queueMicrotask(() => void loadLibraryArtists());
+    const onChange = () => void loadLibraryArtists();
+    window.addEventListener(ARTIST_PAGE_CHANGED_EVENT, onChange);
+    return () => window.removeEventListener(ARTIST_PAGE_CHANGED_EVENT, onChange);
+  }, [inLibraryOrFolder, loadLibraryArtists]);
+  useEffect(() => {
+    if (!inLibraryOrFolder) return;
+    queueMicrotask(() => void loadLibraryFolders());
+    // A pull-to-refresh / player write dispatches "storage"; folders follow it.
+    const onStorage = () => void loadLibraryFolders();
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [inLibraryOrFolder, loadLibraryFolders]);
+
+  // Copy, not move: the card stays in the Library and also shows in the folder.
+  const handleCopyToFolder = async (folderId: string) => {
+      const target = folderSheetFor;
+      if (!target || folderBusy) return;
+      setFolderBusy(true);
+      const name = libraryFolders.find((folder) => folder.id === folderId)?.name ?? "folder";
+      const ok = await postLibraryFolders({
+        action: "move_item",
+        folderId,
+        itemType: target.type,
+        itemId: target.id,
+      });
+      setFolderBusy(false);
+      setFolderSheetFor(null);
+      setLibraryNotice(ok ? `Copied to ${name}` : "Couldn't copy item");
+  };
+
+  const handleCreateFolder = async (name: string) => {
+      const target = folderSheetFor;
+      if (!target || folderBusy) return;
+      setFolderBusy(true);
+      const ok = await postLibraryFolders({
+        action: "create_folder",
+        name,
+        item: { type: target.type, id: target.id },
+      });
+      setFolderBusy(false);
+      setFolderSheetFor(null);
+      setLibraryNotice(ok ? `Copied to ${name}` : "Couldn't create folder");
+  };
+
+  const handleRemoveFromFolder = async () => {
+    const target = folderSheetFor;
+    if (!target || folderBusy) return;
+    setFolderBusy(true);
+    const ok = await postLibraryFolders({ action: "remove_item", itemType: target.type, itemId: target.id });
+    setFolderBusy(false);
+    setFolderSheetFor(null);
+    setLibraryNotice(ok ? "Removed from folder" : "Couldn't remove item");
+  };
+
+  // The delete itself runs from the in-app confirmation dialog.
+  const handleDeleteFolder = (folderId: string) => {
+    const folder = libraryFolders.find((item) => item.id === folderId);
+    setFolderCardMenu(null);
+    setFolderToDelete({ id: folderId, name: folder?.name ?? "this folder" });
+  };
+
+  const confirmDeleteFolder = async () => {
+    const target = folderToDelete;
+    if (!target) return;
+    setFolderToDelete(null);
+    setFolderBusy(true);
+    const ok = await postLibraryFolders({ action: "delete_folder", folderId: target.id });
+    setFolderBusy(false);
+    setLibraryNotice(ok ? "Folder deleted" : "Couldn't delete folder");
+    if (ok && currentView === `folder:${target.id}`) goBack();
+  };
 
   // Library playlist cards: right-click menu, pinning and pointer drag-reorder.
   // Kept local to the Library; Player/queue/audio code is untouched.
@@ -254,6 +588,13 @@ export default function Home() {
         album,
         href: `/album/${album.id}`,
       })),
+      ...savedPodcasts.map((podcast) => ({
+        kind: "podcast" as const,
+        id: `pod:${podcast.id}`,
+        name: podcast.title,
+        podcast,
+        href: `/podcast/${podcast.id}`,
+      })),
     ],
     [
       likedTracks,
@@ -264,7 +605,16 @@ export default function Home() {
       playlists,
       savedPlaylists,
       savedAlbums,
+      savedPodcasts,
     ],
+  );
+  // Albums are their own category: they no longer sit inside the playlist grid.
+  const albumEntries = useMemo(
+    () =>
+      libraryEntries.filter(
+        (entry): entry is Extract<LibraryEntry, { kind: "album" }> => entry.kind === "album",
+      ),
+    [libraryEntries],
   );
   const {
     orderedItems: orderedLibraryEntries,
@@ -277,11 +627,141 @@ export default function Home() {
     togglePin: toggleLibraryPin,
     isPinned: isLibraryPinned,
     isLocked: isLibraryLocked,
-    commitOrder,
-  } = useLibraryPlaylistReorder(libraryEntries, libraryGridRef, LIBRARY_FIXED_IDS);
+    openMenuAt: openLibraryMenuAt,
+  } = useLibraryPlaylistReorder(libraryEntries, libraryGridRef, LIBRARY_FIXED_IDS, {
+    onCardLongPress: (entryId) => {
+      const entry = libraryEntries.find((item) => item.id === entryId);
+      const target = entry ? folderItemOfEntry(entry) : null;
+      if (entry && target) setFolderSheetFor({ ...target, name: entry.name });
+    },
+  });
+
+  // Folder contents resolve from the same Library payload, so a card is either
+  // at the top level or inside exactly one folder — never both.
+  const entryByFolderKey = useMemo(() => {
+    const map = new Map<string, LibraryEntry>();
+    for (const entry of libraryEntries) {
+      const target = folderItemOfEntry(entry);
+      if (target) map.set(folderItemKey(target.type, target.id), entry);
+    }
+    return map;
+  }, [libraryEntries]);
+
+  const activeFolderId = currentView.startsWith("folder:") ? currentView.slice("folder:".length) : null;
+  const activeFolder = activeFolderId
+    ? libraryFolders.find((folder) => folder.id === activeFolderId) ?? null
+    : null;
+  const activeFolderEntries = useMemo(() => {
+    if (!activeFolder) return [] as LibraryEntry[];
+    return activeFolder.items
+      .map((item) => entryByFolderKey.get(folderItemKey(item.type, item.id)))
+      .filter((entry): entry is LibraryEntry => Boolean(entry));
+  }, [activeFolder, entryByFolderKey]);
   const libraryMenuEntry = libraryMenu
     ? libraryEntries.find((entry) => entry.id === libraryMenu.playlistId) ?? null
     : null;
+
+  // Folder contents get their own reorder mode, order and pins. The scope keeps
+  // the saved arrangement apart from the Library and from every other folder.
+  const folderGridRef = useRef<HTMLDivElement | null>(null);
+  const {
+    orderedItems: orderedFolderEntries,
+    reorderMode: folderReorderMode,
+    beginReorder: beginFolderReorder,
+    finishReorder: finishFolderReorder,
+    menu: folderMenu,
+    menuRef: folderMenuRef,
+    closeMenu: closeFolderMenu,
+    togglePin: toggleFolderPin,
+    isPinned: isFolderPinned,
+    openMenuAt: openFolderMenuAt,
+  } = useLibraryPlaylistReorder(activeFolderEntries, folderGridRef, [], {
+    scope: activeFolderId ? `folder:${activeFolderId}` : "folder:none",
+    onCardLongPress: (entryId) => {
+      const entry = activeFolderEntries.find((item) => item.id === entryId);
+      const target = entry ? folderItemOfEntry(entry) : null;
+      if (entry && target) setFolderSheetFor({ ...target, name: entry.name });
+    },
+  });
+
+  // The Albums section reorders and pins on its own, like a folder.
+  const albumGridRef = useRef<HTMLDivElement | null>(null);
+  const {
+    orderedItems: orderedAlbumEntries,
+    reorderMode: albumReorderMode,
+    beginReorder: beginAlbumReorder,
+    finishReorder: finishAlbumReorder,
+    menu: albumMenu,
+    menuRef: albumMenuRef,
+    closeMenu: closeAlbumMenu,
+    togglePin: toggleAlbumPin,
+    isPinned: isAlbumPinned,
+    openMenuAt: openAlbumMenuAt,
+  } = useLibraryPlaylistReorder(albumEntries, albumGridRef, [], { scope: "library:albums" });
+
+  const albumMenuEntry = albumMenu
+    ? albumEntries.find((entry) => entry.id === albumMenu.playlistId) ?? null
+    : null;
+
+  const folderMenuEntry = folderMenu
+    ? activeFolderEntries.find((entry) => entry.id === folderMenu.playlistId) ?? null
+    : null;
+
+  // Leaving the Library or a folder ends reorder mode, so the dashed outlines
+  // and the Done button never stay on after the person goes back.
+  useEffect(() => {
+    if (currentView !== "library" && libraryReorderMode) finishLibraryReorder();
+  }, [currentView, libraryReorderMode, finishLibraryReorder]);
+  useEffect(() => {
+    if (!currentView.startsWith("folder:") && folderReorderMode) finishFolderReorder();
+  }, [currentView, folderReorderMode, finishFolderReorder]);
+  useEffect(() => {
+    if (currentView !== "library" && albumReorderMode) finishAlbumReorder();
+  }, [currentView, albumReorderMode, finishAlbumReorder]);
+
+  // Close the artist menu on an outside press, Escape or a scroll.
+  useEffect(() => {
+    if (!artistMenu) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[role="menu"][data-artist-menu]')) return;
+      setArtistMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setArtistMenu(null);
+    };
+    const onScroll = () => setArtistMenu(null);
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [artistMenu]);
+
+  // Close the folder-card menu on an outside press, Escape or a scroll.
+  useEffect(() => {
+    if (!folderCardMenu) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[role="menu"][aria-label="Folder actions"]')) return;
+      setFolderCardMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFolderCardMenu(null);
+    };
+    const onScroll = () => setFolderCardMenu(null);
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [folderCardMenu]);
 
   useEffect(() => {
     if (!libraryNotice) return;
@@ -639,8 +1119,10 @@ export default function Home() {
     searchRequestRef.current = null;
     setSearchResults([]);
     setSearchArtists([]);
+    setSearchArtistPages([]);
     setSearchAlbums([]);
     setSearchPlaylists([]);
+    setSearchPodcasts([]);
     setSearchTopResult(null);
     setIsSearching(false);
   }, []);
@@ -661,9 +1143,30 @@ export default function Home() {
     const searchLimit = activeMode === "low" ? 25 : 50;
 
     fetch(`/api/search?q=${encodeURIComponent(trimmedQuery)}&limit=${searchLimit}&mode=${activeMode}`, { signal: controller.signal })
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        // Podcasts are opt-in (Settings). Off by default, so don't even fetch;
+        // the Library filter and saved shows are never gated by this.
+        if (!getActivePodcastsEnabled()) return { data, podcasts: [] as typeof searchPodcasts };
+        // Podcasts come from their own endpoint; never block song results on it.
+        const podcastPromise = fetch(`/api/podcast?q=${encodeURIComponent(trimmedQuery)}`, { signal: controller.signal })
+          .then((podcastRes) => (podcastRes.ok ? podcastRes.json() : { shows: [] }))
+          .then((podcastData: { shows?: { browseId: string; title: string; author?: string; thumbnail?: string }[] }) =>
+            Array.isArray(podcastData.shows)
+              ? podcastData.shows.map((show) => ({
+                  browseId: show.browseId,
+                  title: show.title,
+                  author: show.author || "",
+                  thumbnail: show.thumbnail || getDefaultArtworkFallbackUrl(),
+                }))
+              : [],
+          )
+          .catch(() => []);
+        return { data, podcasts: await podcastPromise };
+      })
+      .then(({ data, podcasts }) => {
         if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+        setSearchPodcasts(podcasts);
 
         const rawTracks: { videoId?: string; id?: string; title: string; artist: string; album?: string; thumbnail?: string; coverUrl?: string; duration?: number; artistId?: string }[] = Array.isArray(data)
           ? data
@@ -687,11 +1190,11 @@ export default function Home() {
         setSearchResults(mappedTracks);
         if (Array.isArray(data)) {
           setSearchArtists([]);
+          setSearchArtistPages([]);
           setSearchAlbums([]);
           setSearchPlaylists([]);
           setSearchTopResult(null);
-        } else {
-          setSearchTopResult(
+        } else {          setSearchTopResult(
             data.topResult && hasVideoId(data.topResult) ? toTrack(data.topResult) : mappedTracks[0] || null,
           );
           setSearchArtists(
@@ -700,6 +1203,15 @@ export default function Home() {
               image: artist.thumbnail || "/placeholder.svg",
               browseId: artist.browseId || "",
             })),
+          );
+          setSearchArtistPages(
+            (Array.isArray(data.artistPages) ? data.artistPages : [])
+              .map((artist: { slug?: string; displayName?: string; coverUrl?: string | null }) => ({
+                slug: artist.slug || "",
+                displayName: artist.displayName || "",
+                coverUrl: artist.coverUrl || null,
+              }))
+              .filter((artist: { slug: string }) => artist.slug.length > 0),
           );
           setSearchAlbums(
             (data.albums || []).map((album: { title: string; artist?: string; thumbnail?: string; browseId?: string }) => ({
@@ -718,7 +1230,7 @@ export default function Home() {
         console.error("Search failed", error);
         setIsSearching(false);
       });
-  }, [clearSearchResults, mode]);
+  }, [clearSearchResults]);
 
   // Search only runs on explicit submission (Enter/Go/icon). Typing updates input only.
   useEffect(() => {
@@ -733,6 +1245,12 @@ export default function Home() {
     const previous = lastSubmittedSearchRef.current;
     if (previous && previous.query === trimmed && previous.nonce === searchSubmitNonce) return;
     lastSubmittedSearchRef.current = { query: trimmed, nonce: searchSubmitNonce };
+    // Remember taste queries for the Podcasts hub ("Made for you").
+    try {
+      const stored = JSON.parse(window.localStorage.getItem("shubhu_search_history") || "[]") as string[];
+      const next = [trimmed, ...stored.filter((q) => q.toLowerCase() !== trimmed.toLowerCase())].slice(0, 12);
+      window.localStorage.setItem("shubhu_search_history", JSON.stringify(next));
+    } catch { /* private mode — hub falls back to Indian defaults */ }
     queueMicrotask(() => runSearch(trimmed));
   }, [clearSearchResults, currentView, runSearch, searchQuery, searchSubmitNonce]);
 
@@ -834,11 +1352,14 @@ export default function Home() {
     const url =
       entry.kind === "saved"
         ? `/api/playlist?id=${encodeURIComponent(entry.saved.id)}`
-        : `/api/album?id=${encodeURIComponent(entry.album.id)}`;
+        : entry.kind === "podcast"
+          ? `/api/podcast?id=${encodeURIComponent(entry.podcast.id)}`
+          : `/api/album?id=${encodeURIComponent(entry.album.id)}`;
     const res = await fetch(url);
     if (!res.ok) throw new Error("Failed to load tracks");
-    const data: { tracks?: LibraryApiTrack[] } = await res.json();
-    const tracks: Track[] = (Array.isArray(data.tracks) ? data.tracks : [])
+    const data: { tracks?: LibraryApiTrack[]; episodes?: LibraryApiTrack[] } = await res.json();
+    const rawItems = entry.kind === "podcast" ? data.episodes ?? [] : data.tracks ?? [];
+    const tracks: Track[] = rawItems
       .filter((item): item is LibraryApiTrack & { videoId: string } => Boolean(item.videoId))
       .map((item) => ({
         id: item.videoId,
@@ -886,6 +1407,17 @@ export default function Home() {
         total,
         artworkUrl: entry.album.thumbnail || undefined,
         author: entry.album.author || undefined,
+      };
+    }
+    if (entry.kind === "podcast") {
+      return {
+        kind: "podcast" as const,
+        id: `podcast:${entry.podcast.id}`,
+        title: entry.name,
+        index: 0,
+        total,
+        artworkUrl: entry.podcast.thumbnail || undefined,
+        author: entry.podcast.author || undefined,
       };
     }
     return {
@@ -1066,14 +1598,19 @@ export default function Home() {
   const showPlaylists = libraryShowAll || libraryFilters.includes("playlists");
   const showArtists = libraryShowAll || libraryFilters.includes("artists");
   const showAlbums = libraryShowAll || libraryFilters.includes("albums");
+  const showPodcasts = libraryShowAll || libraryFilters.includes("podcasts");
+  const showFolders = libraryShowAll || libraryFilters.includes("folders");
+  // A folder is a copy: the card keeps its place in the Library while it also
+  // shows inside the folder, so nothing is filtered out here.
   const visibleLibraryEntries = orderedLibraryEntries.filter((entry) => {
-    if (entry.kind === "album") return showAlbums;
+    // Albums and podcasts render in their own sections below the folders.
+    if (entry.kind === "album" || entry.kind === "podcast") return false;
     if (entry.kind === "recent" || entry.kind === "downloads" || entry.kind === "downloadtest") {
       return libraryShowAll;
     }
     return showPlaylists;
   });
-  const toggleLibraryFilter = (key: "playlists" | "artists" | "albums") => {
+  const toggleLibraryFilter = (key: LibraryFilterKey) => {
     setLibraryFilters((current) =>
       current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
     );
@@ -1081,13 +1618,18 @@ export default function Home() {
   const hasLibraryMatches =
     libraryShowAll ||
     showPlaylists ||
+    (showFolders && libraryFolders.length > 0) ||
     (showAlbums && savedAlbums.length > 0) ||
-    (showArtists && followedArtists.length > 0);
+    (showPodcasts && savedPodcasts.length > 0) ||
+    (showArtists && (libraryArtists.length > 0 || followedArtists.length > 0));
 
   return (
     <>
       {/* Scrollable Viewport */}
-      <main className="wrap app-scroll-pad flex-1 overflow-y-auto px-4 sm:px-8 py-4 sm:py-6 scrollbar-thin scrollbar-thumb-neutral-800">
+      <main ref={homeScrollerRef} className="wrap app-scroll-pad flex-1 overflow-y-auto px-4 sm:px-8 py-4 sm:py-6 scrollbar-thin scrollbar-thumb-neutral-800">
+          {/* Pull-to-refresh record: fixed to the top and pointer-events-none, so
+              it never shifts content or the phone's bottom chrome. */}
+          <PullToRefreshVinyl {...pullRefresh} />
           {/* ===================== HOME VIEW ===================== */}
           {currentView === "home" && (
             <>
@@ -1473,6 +2015,9 @@ export default function Home() {
                   </div>
                 </div>
               )}
+
+              {/* Replay — calendar week / month / year recaps (signed-in listeners only) */}
+              <ReplaySection />
               </div>
             </>
           )}
@@ -1503,7 +2048,9 @@ export default function Home() {
                 (searchResults.length > 0 ||
                   searchTopResult !== null ||
                   searchPlaylists.length > 0 ||
+                  searchPodcasts.length > 0 ||
                   searchArtists.length > 0 ||
+                  searchArtistPages.length > 0 ||
                   searchAlbums.length > 0) &&
                 (() => {
                 const queryLower = searchQuery.toLowerCase().trim();
@@ -1516,8 +2063,10 @@ export default function Home() {
                 searchArtists.forEach((a) => {
                   matchingArtistsMap.set(a.name.toLowerCase(), a);
                 });
+                // Key on title AND artist: several artists can release an album
+                // with the same name, and dropping one hid the right album.
                 searchAlbums.forEach((a) => {
-                  matchingAlbumsMap.set(a.title.toLowerCase(), a);
+                  matchingAlbumsMap.set(`${a.title.toLowerCase()}|${a.artist.toLowerCase()}`, a);
                 });
 
                 // Add search tracks matching
@@ -1532,8 +2081,9 @@ export default function Home() {
                     }
                   }
                   if (track.album && (queryLower.length > 2 && track.album.toLowerCase().includes(queryLower))) {
-                    if (!matchingAlbumsMap.has(track.album.toLowerCase())) {
-                      matchingAlbumsMap.set(track.album.toLowerCase(), {
+                    const albumKey = `${track.album.toLowerCase()}|${track.artist.toLowerCase()}`;
+                    if (!matchingAlbumsMap.has(albumKey)) {
+                      matchingAlbumsMap.set(albumKey, {
                         title: track.album,
                         artist: track.artist,
                         cover: track.coverUrl,
@@ -1668,6 +2218,87 @@ export default function Home() {
                       </div>
                     )}
 
+                    {/* PODCASTS Section — opt-in feature, hidden unless enabled in Settings */}
+                    {podcastsEnabled && searchPodcasts.length > 0 && (
+                      <div>
+                        <h3 className="mb-4 font-display text-lg font-semibold text-white">Podcasts</h3>
+                        <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 scrollbar-hide">
+                          {searchPodcasts.map((podcast) => (
+                            <button
+                              type="button"
+                              key={podcast.browseId}
+                              onClick={() => router.push(`/podcast/${podcast.browseId}`)}
+                              title={podcast.title}
+                              className="shrink-0 w-[142px] sm:w-40 p-2.5 sm:p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl cursor-pointer group text-left transition-all duration-300 border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5"
+                            >
+                              <div className="relative w-full aspect-square rounded-xl overflow-hidden mb-3 bg-neutral-800">
+                                <img
+                                  src={normalizeArtworkUrl(podcast.thumbnail)}
+                                  alt={podcast.title}
+                                  crossOrigin="anonymous"
+                                  referrerPolicy="no-referrer"
+                                  loading="lazy"
+                                  decoding="async"
+                                  onError={(e) => {
+                                    e.currentTarget.src = getDefaultArtworkFallbackUrl();
+                                  }}
+                                  className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                                />
+                                <span className="absolute left-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white backdrop-blur-sm">
+                                  Podcast
+                                </span>
+                              </div>
+                              <p className="text-[13px] font-semibold text-white truncate group-hover:text-[var(--theme-accent)] transition-colors">
+                                {podcast.title}
+                              </p>
+                              <p className="text-[11px] text-neutral-400 truncate mt-0.5">
+                                {podcast.author || "Podcast"}
+                              </p>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ARTIST PAGES — public /u/ pages from our own DB */}
+                    {searchArtistPages.length > 0 && (
+                      <div>
+                        <h3 className="mb-4 font-display text-lg font-semibold text-white">Artist pages</h3>
+                        <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 scrollbar-hide">
+                          {searchArtistPages.map((artist) => (
+                            <button
+                              key={artist.slug}
+                              type="button"
+                              onClick={() => router.push(`/u/${encodeURIComponent(artist.slug)}`)}
+                              className="shrink-0 w-[142px] sm:w-40 p-2.5 sm:p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl group transition-all duration-300 text-center border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5 cursor-pointer"
+                              title={artist.displayName}
+                            >
+                              <img
+                                src={
+                                  artist.coverUrl
+                                    ? fitArtworkUrlToQuality(artist.coverUrl, "list")
+                                    : getDefaultArtworkFallbackUrl()
+                                }
+                                alt={artist.displayName}
+                                crossOrigin="anonymous"
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                decoding="async"
+                                onError={(event) => {
+                                  event.currentTarget.src = getDefaultArtworkFallbackUrl();
+                                }}
+                                className="w-28 h-28 rounded-full object-cover mx-auto mb-3 shadow-lg group-hover:scale-[1.04] transition-transform duration-300"
+                              />
+                              <p className="text-[13px] font-semibold text-white truncate group-hover:text-[var(--theme-accent)] transition-colors">
+                                {artist.displayName}
+                              </p>
+                              <p className="text-[11px] text-neutral-400 truncate mt-0.5">/u/{artist.slug}</p>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     {/* ARTISTS Section (horizontal scroll when matching artists) */}
                     {matchingArtists.length > 0 && (
                       <div>
@@ -1775,7 +2406,9 @@ export default function Home() {
                 searchResults.length === 0 &&
                 searchTopResult === null &&
                 searchArtists.length === 0 &&
+                searchArtistPages.length === 0 &&
                 searchAlbums.length === 0 &&
+                searchPodcasts.length === 0 &&
                 searchPlaylists.length === 0 && (
                 <div className="space-y-7">
                   {/* Browse by mood */}
@@ -1945,6 +2578,169 @@ export default function Home() {
                   ))
                 )}
               </div>
+            </div>
+          )}
+
+          {/* ===================== PODCASTS VIEW (opt-in via Settings) ===================== */}
+          {currentView === "podcasts" && podcastsEnabled && (
+            <div className="space-y-7 animate-in fade-in duration-200">
+              <button
+                onClick={() => goBack()}
+                className="sm:hidden inline-flex items-center gap-2 text-sm text-neutral-400 hover:text-white cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                {backLabel}
+              </button>
+
+              {/* Hero — custom podcast header, artist-page style */}
+              <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-b from-neutral-800/80 via-neutral-950/70 to-[var(--background)] p-5 sm:p-8 shadow-2xl">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 opacity-25"
+                  style={{
+                    backgroundImage:
+                      "radial-gradient(circle at 18% 20%, rgba(16,185,129,0.35), transparent 42%), radial-gradient(circle at 82% 10%, rgba(217,70,239,0.22), transparent 45%)",
+                  }}
+                />
+                <div className="relative flex flex-col sm:flex-row sm:items-end gap-4 sm:gap-6">
+                  <div className="grid h-24 w-24 sm:h-36 sm:w-36 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500/25 via-neutral-900 to-fuchsia-500/20 ring-1 ring-white/10 shadow-2xl">
+                    <PodcastIcon className="h-12 w-12 sm:h-16 sm:w-16 text-emerald-300" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-emerald-400 font-mono">
+                      Shows · Stories · Conversations
+                    </p>
+                    <h1 className="font-display text-4xl sm:text-6xl font-bold leading-none tracking-tight text-white mt-2">
+                      Podcasts
+                    </h1>
+                    <p className="mt-2 max-w-xl text-xs sm:text-sm leading-relaxed text-neutral-400">
+                      Famous shows, naye podcasters aur community picks — ek tap mein play, dusre tap mein Library mein save.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Your saved shows */}
+              {savedPodcasts.length > 0 && (
+                <div>
+                  <div className="mb-3 flex items-center gap-2">
+                    <Heart className="h-4 w-4 text-[var(--theme-accent)]" />
+                    <h2 className="text-sm font-extrabold tracking-tight text-white">Your saved podcasts</h2>
+                    <span className="font-mono text-[11px] text-neutral-500">{savedPodcasts.length}</span>
+                  </div>
+                  <div className="library-grid shubhu-thumb-grid grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4">
+                    {savedPodcasts.map((podcast) => (
+                      <PlaylistCard
+                        key={podcast.id}
+                        playlist={{
+                          id: podcast.id,
+                          name: podcast.title,
+                          coverUrl: podcast.thumbnail,
+                          trackCount: podcast.episodeCount,
+                          description: podcast.author,
+                        }}
+                        onClick={() => router.push(`/podcast/${podcast.id}`)}
+                        badge="Podcast"
+                        compact
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {podcastHubLoading && !podcastHub ? (
+                <div className="py-16 text-center text-neutral-400">
+                  <div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
+                  <p className="text-xs font-mono">Podcasts load ho rahe hain…</p>
+                </div>
+              ) : podcastHub ? (
+                <>
+                  {/* Podcasters — ek line mein, artist-style circles */}
+                  {podcastHub.podcasters.length > 0 && (
+                    <div>
+                      <h2 className="mb-3 font-display text-lg font-semibold text-white">Podcasters</h2>
+                      <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 scrollbar-hide sm:mx-0 sm:flex-wrap sm:px-0">
+                        {podcastHub.podcasters.map((podcaster) => (
+                          <button
+                            key={`${podcaster.author}-${podcaster.browseId}`}
+                            type="button"
+                            onClick={() => router.push(`/podcast/${podcaster.browseId}`)}
+                            title={podcaster.title}
+                            className="group flex w-[104px] shrink-0 snap-start flex-col items-center text-center cursor-pointer"
+                          >
+                            <span className="relative mb-2 block h-20 w-20 sm:h-24 sm:w-24 overflow-hidden rounded-full border border-white/10 shadow-lg transition-transform group-hover:scale-[1.04]">
+                              <img
+                                src={normalizeArtworkUrl(podcaster.thumbnail)}
+                                alt={podcaster.author}
+                                crossOrigin="anonymous"
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                decoding="async"
+                                onError={(e) => {
+                                  e.currentTarget.src = getDefaultArtworkFallbackUrl();
+                                }}
+                                className="h-full w-full object-cover"
+                              />
+                            </span>
+                            <span className="w-full truncate text-[12px] font-semibold text-white group-hover:text-[var(--theme-accent)] transition-colors">
+                              {podcaster.author}
+                            </span>
+                            <span className="w-full truncate text-[10px] text-neutral-400">
+                              {podcaster.title}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Shelves: Made for you / Indian / Famous / Community / … */}
+                  {podcastHub.shelves.map((shelf) => (
+                    <div key={shelf.key}>
+                      <h2 className="mb-3 font-display text-lg font-semibold text-white">{shelf.title}</h2>
+                      <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 scrollbar-hide">
+                        {shelf.shows.map((show) => (
+                          <button
+                            key={show.browseId}
+                            type="button"
+                            onClick={() => router.push(`/podcast/${show.browseId}`)}
+                            title={show.title}
+                            className="group w-[142px] sm:w-40 shrink-0 rounded-2xl border border-white/5 bg-neutral-900/50 p-2.5 text-left shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:border-white/10 hover:bg-neutral-800/70 hover:shadow-xl cursor-pointer sm:p-3"
+                          >
+                            <div className="relative mb-3 aspect-square w-full overflow-hidden rounded-xl bg-neutral-800">
+                              <img
+                                src={normalizeArtworkUrl(show.thumbnail)}
+                                alt={show.title}
+                                crossOrigin="anonymous"
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                decoding="async"
+                                onError={(e) => {
+                                  e.currentTarget.src = getDefaultArtworkFallbackUrl();
+                                }}
+                                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                              />
+                              <span className="absolute left-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white backdrop-blur-sm">
+                                Podcast
+                              </span>
+                            </div>
+                            <p className="truncate text-[13px] font-semibold text-white transition-colors group-hover:text-[var(--theme-accent)]">
+                              {show.title}
+                            </p>
+                            <p className="mt-0.5 truncate text-[11px] text-neutral-400">{show.author || "Podcast"}</p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+
+                  {podcastHub.podcasters.length === 0 && podcastHub.shelves.length === 0 && (
+                    <div className="rounded-2xl border border-dashed border-white/10 px-4 py-10 text-center text-sm text-neutral-400">
+                      Abhi shelves load nahi hui. Search mein podcast naam type karke dekho — shows milte hi yahan save kar sakte ho.
+                    </div>
+                  )}
+                </>
+              ) : null}
             </div>
           )}
 
@@ -2256,6 +3052,7 @@ export default function Home() {
                       <PlaylistCard
                         key={entry.id}
                         libraryId={entry.id}
+                        onMenu={(x, y) => openLibraryMenuAt(x, y, entry.id)}
                         pinned={isLibraryPinned(entry.id)}
                         reorderMode={libraryReorderMode && !locked}
                         playlist={{
@@ -2271,11 +3068,33 @@ export default function Home() {
                       />
                     );
                   }
+                  if (entry.kind === "podcast") {
+                    return (
+                      <PlaylistCard
+                        key={entry.id}
+                        libraryId={entry.id}
+                        onMenu={(x, y) => openLibraryMenuAt(x, y, entry.id)}
+                        pinned={isLibraryPinned(entry.id)}
+                        reorderMode={libraryReorderMode && !locked}
+                        playlist={{
+                          id: entry.podcast.id,
+                          name: entry.podcast.title,
+                          coverUrl: entry.podcast.thumbnail,
+                          trackCount: entry.podcast.episodeCount,
+                          description: entry.podcast.author,
+                        }}
+                        onClick={() => router.push(`/podcast/${entry.podcast.id}`)}
+                        badge="Podcast"
+                        compact
+                      />
+                    );
+                  }
                   if (entry.kind === "saved") {
                     return (
                       <PlaylistCard
                         key={entry.id}
                         libraryId={entry.id}
+                        onMenu={(x, y) => openLibraryMenuAt(x, y, entry.id)}
                         pinned={isLibraryPinned(entry.id)}
                         reorderMode={libraryReorderMode && !locked}
                         playlist={{
@@ -2294,6 +3113,7 @@ export default function Home() {
                     <PlaylistCard
                       key={entry.id}
                       libraryId={entry.id}
+                      onMenu={(x, y) => openLibraryMenuAt(x, y, entry.id)}
                       pinned={isLibraryPinned(entry.id)}
                       reorderMode={libraryReorderMode && !locked}
                       playlist={pl}
@@ -2309,6 +3129,177 @@ export default function Home() {
                 })}
               </div>
 
+              {/* Folders sit after the albums and before the artists row. */}
+              {showFolders && libraryFolders.length > 0 && (
+                <div
+                  onContextMenu={(event) => {
+                    const el = (event.target as HTMLElement).closest?.(
+                      "[data-library-folder-id]",
+                    ) as HTMLElement | null;
+                    const folderId = el?.dataset.libraryFolderId;
+                    if (!folderId) return;
+                    event.preventDefault();
+                    setFolderCardMenu({ x: event.clientX, y: event.clientY, folderId });
+                  }}
+                >
+                  <div className="mb-2 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Folder className="h-4 w-4 text-[var(--theme-accent)]" />
+                      <h2 className="text-sm font-extrabold tracking-tight text-white">Folders</h2>
+                    </div>
+                    <span className="font-mono text-[11px] text-neutral-500">{libraryFolders.length}</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4">
+                    {libraryFolders.map((folder) => (
+                      <FolderCard
+                        key={folder.id}
+                        folderId={folder.id}
+                        name={folder.name}
+                        count={folder.items.length}
+                        covers={folder.items
+                          .map((item) => coverOfEntry(entryByFolderKey.get(folderItemKey(item.type, item.id))))
+                          .filter((url): url is string => Boolean(url))
+                          .slice(0, 4)}
+                        onOpen={() => setCurrentView(`folder:${folder.id}`)}
+                        onMenu={(x, y) => setFolderCardMenu({ x, y, folderId: folder.id })}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Albums: their own category, after Folders and before Artists. */}
+              {showAlbums && orderedAlbumEntries.length > 0 && (
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Disc3 className="h-4 w-4 text-[var(--theme-accent)]" />
+                      <h2 className="text-sm font-extrabold tracking-tight text-white">Albums</h2>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {albumReorderMode && (
+                        <button
+                          onClick={() => {
+                            finishAlbumReorder();
+                            setLibraryNotice("Reorder complete");
+                          }}
+                          className="flex items-center gap-2 rounded-full bg-[var(--theme-accent)] px-4 py-2 text-xs font-extrabold text-[var(--theme-accent-contrast)] shadow-lg shadow-black/40 ring-2 ring-white/30 transition-all cursor-pointer hover:scale-105 active:scale-95"
+                          aria-label="Finish reordering albums"
+                        >
+                          <Check className="w-4 h-4" strokeWidth={3} />
+                          Done
+                        </button>
+                      )}
+                      <span className="font-mono text-[11px] text-neutral-500">{orderedAlbumEntries.length}</span>
+                    </div>
+                  </div>
+
+                  {albumReorderMode && (
+                    <div className="mb-2 flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-100">
+                      <GripVertical className="h-4 w-4 shrink-0 text-violet-300" />
+                      <span>
+                        Reorder mode — drag an album to its new place, then tap{" "}
+                        <span className="font-bold text-white">Done</span>.
+                      </span>
+                    </div>
+                  )}
+
+                  <div
+                    ref={albumGridRef}
+                    onContextMenu={(e) => {
+                      if ((e.target as HTMLElement).closest?.("[data-library-playlist-id]")) {
+                        e.preventDefault();
+                      }
+                    }}
+                    className="library-grid shubhu-thumb-grid grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4"
+                  >
+                    {orderedAlbumEntries.map((entry) => (
+                      <PlaylistCard
+                        key={entry.id}
+                        libraryId={entry.id}
+                        onMenu={(x, y) => openAlbumMenuAt(x, y, entry.id)}
+                        pinned={isAlbumPinned(entry.id)}
+                        reorderMode={albumReorderMode}
+                        playlist={{
+                          id: entry.album.id,
+                          name: entry.album.title,
+                          coverUrl: entry.album.thumbnail,
+                          trackCount: entry.album.trackCount,
+                          description: entry.album.author,
+                        }}
+                        onClick={() => router.push(`/album/${entry.album.id}`)}
+                        badge="Album"
+                        compact
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Podcasts: their own category, after Albums and before Artists. */}
+              {showPodcasts && savedPodcasts.length > 0 && (
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <PodcastIcon className="h-4 w-4 text-[var(--theme-accent)]" />
+                    </div>
+                    <span className="font-mono text-[11px] text-neutral-500">{savedPodcasts.length}</span>
+                  </div>
+                  <div className="library-grid shubhu-thumb-grid grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4">
+                    {savedPodcasts.map((podcast) => (
+                      <PlaylistCard
+                        key={podcast.id}
+                        playlist={{
+                          id: podcast.id,
+                          name: podcast.title,
+                          coverUrl: podcast.thumbnail,
+                          trackCount: podcast.episodeCount,
+                          description: podcast.author,
+                        }}
+                        onClick={() => router.push(`/podcast/${podcast.id}`)}
+                        badge="Podcast"
+                        compact
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Artists added to the Library (public artist pages) */}
+              {showArtists && (
+                <LibraryArtistsRow
+                  artists={libraryArtists}
+                  onArtistMenu={(x, y, artist) =>
+                    setArtistMenu({
+                      x,
+                      y,
+                      name: artist.displayName,
+                      href: `/u/${encodeURIComponent(artist.slug)}`,
+                    })
+                  }
+                  signedIn={Boolean(user?.email)}
+                  hasOwnPage={hasOwnArtistPage}
+                  onAdd={() => {
+                    if (user?.email) setAddArtistOpen(true);
+                    else {
+                      setPendingArtistAuth("add");
+                      setArtistAuthOpen(true);
+                    }
+                  }}
+                  onSignIn={() => {
+                    setPendingArtistAuth("create");
+                    setArtistAuthOpen(true);
+                  }}
+                  onCreatePage={() => {
+                    if (user?.email) setArtistEditorOpen(true);
+                    else {
+                      setPendingArtistAuth("create");
+                      setArtistAuthOpen(true);
+                    }
+                  }}
+                />
+              )}
+
               {/* Followed Artists (local-only, shown only when the user follows someone) */}
               {showArtists && mounted && followedArtists.length > 0 && (
                 <div>
@@ -2322,32 +3313,43 @@ export default function Home() {
                     </span>
                   </div>
 
-                  <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 scrollbar-hide">
+                  {/* Same shell, padding and typography as a compact Library
+                      playlist card, so both artist rails match the grid. */}
+                  <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-4 pb-2 scrollbar-hide sm:mx-0 sm:flex-wrap sm:gap-4 sm:px-0">
                     {followedArtists.map((artist) => (
                       <Link
                         key={artist.browseId}
                         href={`/artist/${artist.browseId}`}
                         title={artist.name}
-                        className="shrink-0 w-32 p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl group transition-all duration-300 text-center border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5"
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          setArtistMenu({
+                            x: event.clientX,
+                            y: event.clientY,
+                            name: artist.name,
+                            href: `/artist/${artist.browseId}`,
+                          });
+                        }}
+                        className="shubhu-thumb-card group flex w-[148px] shrink-0 snap-start flex-col bg-neutral-900/50 p-2.5 text-center hover:bg-neutral-800/70 sm:w-[160px] sm:p-3.5 rounded-lg sm:rounded-2xl border border-white/5 hover:border-[var(--theme-accent)]/20 shadow-md hover:shadow-2xl hover:-translate-y-1 transition-all duration-300"
                       >
-                        <img
-                          src={normalizeArtworkUrl(artist.thumbnail)}
-                          alt={artist.name}
-                          crossOrigin="anonymous"
-                          referrerPolicy="no-referrer"
-
-                          loading="lazy"
-
-                          decoding="async"
-                          onError={(e) => {
-                            e.currentTarget.src = getDefaultArtworkFallbackUrl();
-                          }}
-                          className="w-20 h-20 rounded-full object-cover mx-auto mb-3 shadow-lg group-hover:scale-[1.04] transition-transform duration-300"
-                        />
-                        <p className="text-[13px] font-semibold text-white truncate group-hover:text-[var(--theme-accent)] transition-colors">
+                        <span className="relative mb-2 block aspect-square w-full overflow-hidden rounded-full border border-white/10 shadow-md sm:mb-3">
+                          <img
+                            src={normalizeArtworkUrl(artist.thumbnail)}
+                            alt={artist.name}
+                            crossOrigin="anonymous"
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                              e.currentTarget.src = getDefaultArtworkFallbackUrl();
+                            }}
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                          />
+                        </span>
+                        <p className="mb-0.5 text-[13px] font-semibold text-white truncate group-hover:text-[var(--theme-accent)] transition-colors sm:text-sm">
                           {artist.name}
                         </p>
-                        <p className="text-[11px] text-neutral-400 mt-0.5">Artist</p>
+                        <p className="text-[11px] text-neutral-400 truncate sm:text-xs">Artist</p>
                       </Link>
                     ))}
                   </div>
@@ -2358,6 +3360,154 @@ export default function Home() {
                 <p className="rounded-2xl border border-dashed border-white/10 px-4 py-8 text-center text-sm text-neutral-400 sm:hidden">
                   Nothing here yet — save an album or follow an artist to see it here.
                 </p>
+              )}
+            </div>
+          )}
+
+          {/* ===================== FOLDER VIEW ===================== */}
+          {activeFolder && (
+            <div className="space-y-5 animate-in fade-in duration-200">
+              <button
+                onClick={() => {
+                  if (folderReorderMode) finishFolderReorder();
+                  goBack();
+                }}
+                className="inline-flex min-h-11 items-center gap-2 text-sm text-neutral-400 hover:text-white cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Back to Library
+              </button>
+
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">Folder</p>
+                  <h1 className="truncate text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                    {activeFolder.name}
+                  </h1>
+                  <p className="mt-1 text-xs text-neutral-400">
+                    {activeFolderEntries.length} {activeFolderEntries.length === 1 ? "item" : "items"}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {folderReorderMode && (
+                    <button
+                      onClick={() => {
+                        finishFolderReorder();
+                        setLibraryNotice("Reorder complete");
+                      }}
+                      className="flex items-center gap-2 rounded-full bg-[var(--theme-accent)] px-5 py-2.5 text-sm font-extrabold text-[var(--theme-accent-contrast)] shadow-lg shadow-black/40 ring-2 ring-white/30 transition-all cursor-pointer hover:scale-105 active:scale-95"
+                      aria-label="Finish reordering"
+                    >
+                      <Check className="w-4 h-4" strokeWidth={3} />
+                      Done
+                    </button>
+                  )}
+                  <button
+                    onClick={() => void handleDeleteFolder(activeFolder.id)}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-neutral-900 px-4 text-xs font-semibold text-rose-300 transition-colors hover:border-rose-400/40 cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Delete folder
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Folder actions"
+                    title="Folder actions"
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setFolderCardMenu({
+                        x: rect.right - 8,
+                        y: rect.bottom + 6,
+                        folderId: activeFolder.id,
+                      });
+                    }}
+                    className="flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-neutral-900 text-neutral-300 transition-colors hover:text-white hover:border-white/20 cursor-pointer"
+                  >
+                    <MoreVertical className="h-5 w-5" />
+                  </button>
+                </div>
+              </div>
+
+              {folderReorderMode && (
+                <div className="flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-100">
+                  <GripVertical className="h-4 w-4 shrink-0 text-violet-300" />
+                  <span>
+                    Reorder mode — drag a card to its new place, then tap{" "}
+                    <span className="font-bold text-white">Done</span>.
+                    <span className="text-violet-200/70"> Pinned cards stay on top.</span>
+                  </span>
+                </div>
+              )}
+
+              {activeFolderEntries.length === 0 ? (
+                <p className="rounded-2xl border border-dashed border-white/10 px-4 py-10 text-center text-sm text-neutral-400">
+                  This folder is empty. Long-press a playlist or album in your Library and choose Copy to folder.
+                </p>
+              ) : (
+                <div
+                  ref={folderGridRef}
+                  className="library-grid shubhu-thumb-grid grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4"
+                  onContextMenu={(event) => {
+                    if ((event.target as HTMLElement).closest?.("[data-library-playlist-id]")) {
+                      event.preventDefault();
+                    }
+                  }}
+                >
+                  {orderedFolderEntries.map((entry) => {
+                    const playlist: Playlist | null =
+                      entry.kind === "playlist"
+                        ? entry.playlist
+                        : entry.kind === "saved"
+                          ? {
+                              id: entry.saved.id,
+                              name: entry.saved.title,
+                              coverUrl: entry.saved.thumbnail,
+                              trackCount: entry.saved.trackCount,
+                            }
+                          : entry.kind === "album"
+                            ? {
+                                id: entry.album.id,
+                                name: entry.album.title,
+                                coverUrl: entry.album.thumbnail,
+                                trackCount: entry.album.trackCount,
+                                description: entry.album.author,
+                              }
+                            : entry.kind === "podcast"
+                              ? {
+                                  id: entry.podcast.id,
+                                  name: entry.podcast.title,
+                                  coverUrl: entry.podcast.thumbnail,
+                                  trackCount: entry.podcast.episodeCount,
+                                  description: entry.podcast.author,
+                                }
+                              : null;
+                    if (!playlist) return null;
+                    const openEntry = () => {
+                      if (entry.kind === "album") router.push(`/album/${entry.album.id}`);
+                      else if (entry.kind === "podcast") router.push(`/podcast/${entry.podcast.id}`);
+                      else if (entry.kind === "saved") router.push(`/playlist/${entry.saved.id}`);
+                      else if (entry.kind === "playlist") setCurrentView(`playlist:${entry.playlist.id}`);
+                    };
+                    return (
+                      <PlaylistCard
+                        key={entry.id}
+                        libraryId={entry.id}
+                        compact
+                        badge={entry.kind === "album" ? "Album" : entry.kind === "podcast" ? "Podcast" : undefined}
+                        playlist={playlist}
+                        pinned={isFolderPinned(entry.id)}
+                        reorderMode={folderReorderMode}
+                        onClick={openEntry}
+                        onMenu={(x, y) => openFolderMenuAt(x, y, entry.id)}
+                        onPlay={
+                          entry.kind === "playlist" && entry.playlist.tracks && entry.playlist.tracks.length > 0
+                            ? () => playTrack(entry.playlist.tracks![0], entry.playlist.tracks, playOptions)
+                            : undefined
+                        }
+                      />
+                    );
+                  })}
+                </div>
               )}
             </div>
           )}
@@ -2539,13 +3689,15 @@ export default function Home() {
           )}
       </main>
 
+      {/* Every fixed menu lives on <body> so the shell can never clip it. */}
+      <MenuPortal>
       {/* Library card menu — desktop right-click (all actions), phone long-press (Pin + Reorder). */}
       {libraryMenu && libraryMenuEntry && (
         <div
           ref={libraryMenuRef}
           role="menu"
           aria-label={`${libraryMenuEntry.name} actions`}
-          className={`fixed z-[1000] overflow-hidden rounded-xl border border-white/10 bg-[#1e1e2a] py-1 text-sm text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)] ${
+          className={`fixed z-[1200] max-h-[calc(100vh-16px)] overflow-y-auto rounded-xl border border-white/10 bg-[#1e1e2a] py-1 text-sm text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)] ${
             libraryMenu.compact ? "w-44" : "w-52"
           }`}
           style={{ left: libraryMenu.x, top: libraryMenu.y }}
@@ -2627,6 +3779,21 @@ export default function Home() {
               >
                 Copy link
               </button>
+              {folderItemOfEntry(libraryMenuEntry) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = folderItemOfEntry(libraryMenuEntry);
+                    if (!target) return;
+                    closeLibraryMenu();
+                    setFolderSheetFor({ ...target, name: libraryMenuEntry.name });
+                  }}
+                  className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+                >
+                  Copy to folder…
+                </button>
+              )}
               <div className="my-1 border-t border-white/10" />
               <button
                 type="button"
@@ -2644,6 +3811,217 @@ export default function Home() {
           )}
         </div>
       )}
+
+      {/* Artist actions: right-click any artist card for the same menu style. */}
+      {artistMenu && (
+        <>
+          <div className="fixed inset-0 z-[1199]" onClick={() => setArtistMenu(null)} />
+          <div
+            role="menu"
+            data-artist-menu="true"
+            aria-label={`${artistMenu.name} actions`}
+            className="fixed z-[1200] w-52 overflow-hidden rounded-xl border border-white/10 bg-[#1e1e2a] py-1 text-sm text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)]"
+            style={{
+              left: Math.max(8, Math.min(artistMenu.x, (typeof window === "undefined" ? 0 : window.innerWidth) - 216)),
+              top: Math.max(8, Math.min(artistMenu.y, (typeof window === "undefined" ? 0 : window.innerHeight) - 130)),
+            }}
+          >
+            <p className="truncate px-4 pb-1 pt-1.5 text-[11px] font-semibold text-neutral-400">
+              {artistMenu.name}
+            </p>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const href = artistMenu.href;
+                setArtistMenu(null);
+                router.push(href);
+              }}
+              className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+            >
+              Open artist
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const href = artistMenu.href;
+                setArtistMenu(null);
+                void navigator.clipboard
+                  ?.writeText(`${window.location.origin}${href}`)
+                  .then(() => setLibraryNotice("Link copied"))
+                  .catch(() => setLibraryNotice("Couldn't copy link"));
+              }}
+              className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+            >
+              Copy link
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* Folder actions: folder-card 3-dot, folder right-click and the folder header button. */}
+      {folderCardMenu && (
+        <>
+          <div className="fixed inset-0 z-[999]" onClick={() => setFolderCardMenu(null)} />
+          <div
+            role="menu"
+            aria-label="Folder actions"
+            className="fixed z-[1200] max-h-[calc(100vh-16px)] w-52 overflow-y-auto rounded-xl border border-white/10 bg-[#1e1e2a] py-1 text-sm text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)]"
+            style={{
+              left: Math.max(8, Math.min(folderCardMenu.x - 208, (typeof window === "undefined" ? 0 : window.innerWidth) - 216)),
+              top: Math.max(8, Math.min(folderCardMenu.y, (typeof window === "undefined" ? 0 : window.innerHeight) - 120)),
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const folderId = folderCardMenu.folderId;
+                setFolderCardMenu(null);
+                setCurrentView(`folder:${folderId}`);
+                beginFolderReorder();
+              }}
+              className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
+            >
+              ↕ Reorder folder
+            </button>
+            <div className="my-1 border-t border-white/10" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleDeleteFolder(folderCardMenu.folderId)}
+              className="block w-full px-4 py-2.5 text-left text-rose-300 hover:bg-rose-500/10"
+            >
+              Delete folder
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* Card menu inside a folder: copy, pin and reorder for that folder only. */}
+      {folderMenu && folderMenuEntry && (
+        <SectionCardMenu
+          menuRef={folderMenuRef}
+          position={folderMenu}
+          name={folderMenuEntry.name}
+          pinned={isFolderPinned(folderMenuEntry.id)}
+          onCopy={
+            folderItemOfEntry(folderMenuEntry)
+              ? () => {
+                  const target = folderItemOfEntry(folderMenuEntry);
+                  if (!target) return;
+                  closeFolderMenu();
+                  setFolderSheetFor({ ...target, name: folderMenuEntry.name });
+                }
+              : undefined
+          }
+          onPin={() => {
+            const wasPinned = isFolderPinned(folderMenuEntry.id);
+            toggleFolderPin(folderMenuEntry.id);
+            setLibraryNotice(wasPinned ? "Unpinned" : "Pinned to top");
+          }}
+          onReorder={() => {
+            closeFolderMenu();
+            beginFolderReorder();
+          }}
+          onClose={closeFolderMenu}
+        />
+      )}
+
+      {/* Albums section menu: same actions, own order and pins. */}
+      {albumMenu && albumMenuEntry && (
+        <SectionCardMenu
+          menuRef={albumMenuRef}
+          position={albumMenu}
+          name={albumMenuEntry.name}
+          pinned={isAlbumPinned(albumMenuEntry.id)}
+          onCopy={
+            folderItemOfEntry(albumMenuEntry)
+              ? () => {
+                  const target = folderItemOfEntry(albumMenuEntry);
+                  if (!target) return;
+                  closeAlbumMenu();
+                  setFolderSheetFor({ ...target, name: albumMenuEntry.name });
+                }
+              : undefined
+          }
+          onPin={() => {
+            const wasPinned = isAlbumPinned(albumMenuEntry.id);
+            toggleAlbumPin(albumMenuEntry.id);
+            setLibraryNotice(wasPinned ? "Unpinned" : "Pinned to top");
+          }}
+          onReorder={() => {
+            closeAlbumMenu();
+            beginAlbumReorder();
+          }}
+          onClose={closeAlbumMenu}
+        />
+      )}
+
+      </MenuPortal>
+
+      <AddArtistModal
+        open={addArtistOpen}
+        existingSlugs={libraryArtists.map((artist) => artist.slug)}
+        onClose={() => setAddArtistOpen(false)}
+        onAdded={(artist) => {
+          setLibraryArtists((current) => [
+            artist,
+            ...current.filter((item) => item.slug !== artist.slug),
+          ]);
+          void loadLibraryArtists();
+        }}
+      />
+
+      <AuthModal
+        isOpen={artistAuthOpen}
+        mode="signin"
+        onModeChange={(mode) => {
+          if (mode === "signup") setArtistAuthOpen(true);
+        }}
+        onClose={() => {
+          setArtistAuthOpen(false);
+          setPendingArtistAuth(null);
+        }}
+      />
+
+      <ArtistPageEditor
+        open={artistEditorOpen}
+        mode="create"
+        initial={{ displayName: user?.username ?? "", bio: "", coverUrl: "" }}
+        onClose={() => setArtistEditorOpen(false)}
+        onSaved={() => {
+          setArtistEditorOpen(false);
+          void loadLibraryArtists();
+        }}
+      />
+
+      <FolderSheet
+        open={folderSheetFor !== null}
+        itemName={folderSheetFor?.name ?? ""}
+        folders={libraryFolders}
+        currentFolderId={
+          folderSheetFor
+            ? folderItemOwners.get(folderItemKey(folderSheetFor.type, folderSheetFor.id)) ?? null
+            : null
+        }
+        busy={folderBusy}
+        onClose={() => setFolderSheetFor(null)}
+        onMove={(folderId) => void handleCopyToFolder(folderId)}
+        onCreate={(name) => void handleCreateFolder(name)}
+        onRemove={() => void handleRemoveFromFolder()}
+      />
+
+      <ConfirmDialog
+        open={folderToDelete !== null}
+        title={`Delete “${folderToDelete?.name ?? "folder"}”?`}
+        message="The playlists and albums inside stay in your Library. Only the folder is removed."
+        confirmLabel="Delete folder"
+        busy={folderBusy}
+        onConfirm={() => void confirmDeleteFolder()}
+        onClose={() => setFolderToDelete(null)}
+      />
 
       {libraryNotice && (
         <div className="fixed bottom-24 left-1/2 z-[1001] -translate-x-1/2 rounded-lg bg-neutral-800 px-4 py-2 text-sm text-white shadow-xl sm:bottom-8">

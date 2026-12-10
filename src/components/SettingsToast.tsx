@@ -1,21 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { SETTINGS_TOAST_EVENT } from "@/lib/settingsFeedback";
+
+type ToastTone = "success" | "error";
 
 interface ToastState {
   id: number;
   message: string;
+  tone: ToastTone;
 }
 
-const VISIBLE_MS = 1500;
+const VISIBLE_MS = 1800;
 const EXIT_MS = 200;
 
 /**
- * Single-slot global toast for Settings. Mounted once in the root layout, so a
- * setting change anywhere shows the same confirmation. A new message replaces
- * the current one instead of stacking.
+ * Single-slot global toast. Mounted once in the root layout, so every surface
+ * (settings, artist page, "add to artist page") shows the same confirmation.
+ * A new message replaces the current one instead of stacking.
  */
 export function SettingsToast() {
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -30,12 +33,20 @@ export function SettingsToast() {
     };
 
     const onShow = (event: Event) => {
-      const message = (event as CustomEvent<string>).detail;
+      const detail = (event as CustomEvent<unknown>).detail;
+      let message = "";
+      let tone: ToastTone = "success";
+      if (typeof detail === "string") {
+        message = detail;
+      } else if (detail && typeof detail === "object") {
+        const value = detail as { message?: unknown; tone?: unknown };
+        message = typeof value.message === "string" ? value.message : "";
+        if (value.tone === "error") tone = "error";
+      }
       if (!message) return;
       clearTimers();
       setLeaving(false);
-      setToast({ id: Date.now(), message });
-
+      setToast({ id: Date.now(), message, tone });
       hideTimer.current = window.setTimeout(() => setLeaving(true), VISIBLE_MS);
       removeTimer.current = window.setTimeout(() => {
         setToast(null);
@@ -51,22 +62,27 @@ export function SettingsToast() {
   }, []);
 
   if (!toast) return null;
+  const error = toast.tone === "error";
 
   return (
     <div
-      aria-live="polite"
+      aria-live={error ? "assertive" : "polite"}
       aria-atomic="true"
       className="pointer-events-none fixed inset-x-0 z-[210] flex justify-center px-4 bottom-[calc(env(safe-area-inset-bottom)_+_5.5rem)] sm:bottom-8"
     >
       <div
         key={toast.id}
-        role="status"
-        className={`shubhu-settings-toast flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-full border border-emerald-400/30 bg-[rgba(20,16,30,0.96)] px-4 py-2.5 text-[13px] font-medium text-white shadow-[0_18px_45px_-18px_rgba(0,0,0,0.9)] backdrop-blur-xl ${
-          leaving ? "shubhu-settings-toast-out" : "shubhu-settings-toast-in"
-        }`}
+        role={error ? "alert" : "status"}
+        className={`shubhu-settings-toast flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-full border px-4 py-2.5 text-[13px] font-medium text-white shadow-[0_18px_45px_-18px_rgba(0,0,0,0.9)] backdrop-blur-xl ${error ? "border-rose-400/40 bg-[rgba(28,12,18,0.96)]" : "border-emerald-400/30 bg-[rgba(20,16,30,0.96)]"} ${leaving ? "shubhu-settings-toast-out" : "shubhu-settings-toast-in"}`}
       >
-        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-emerald-500 text-[var(--theme-accent-contrast)]">
-          <Check className="shubhu-settings-toast-check h-3.5 w-3.5" strokeWidth={3} />
+        <span
+          className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[var(--theme-accent-contrast)] ${error ? "bg-rose-500" : "bg-emerald-500"}`}
+        >
+          {error ? (
+            <X className="shubhu-settings-toast-check h-3.5 w-3.5" strokeWidth={3} />
+          ) : (
+            <Check className="shubhu-settings-toast-check h-3.5 w-3.5" strokeWidth={3} />
+          )}
         </span>
         <span className="truncate">{toast.message}</span>
       </div>

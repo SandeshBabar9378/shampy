@@ -43,6 +43,7 @@ import {
 } from "@/lib/featuredCarousel";
 import { RecentlyPlayed } from "@/components/home/RecentlyPlayed";
 import { OnRepeat } from "@/components/home/OnRepeat";
+import { ReplaySection } from "@/components/home/ReplaySection";
 import { CommunityPlaylists } from "@/components/home/CommunityPlaylists";
 import { NewReleases } from "@/components/home/NewReleases";
 import { TrendingNow } from "@/components/home/TrendingNow";
@@ -819,6 +820,7 @@ export function MobileHome() {
           <NewReleases history={history} />
           <TrendingNow history={history} recents={recents} mostPlayed={effectiveMostPlayed} />
           <PopularArtists history={history} recents={recents} mostPlayed={effectiveMostPlayed} />
+          <ReplaySection />
         </div>
       </div>
     </div>
