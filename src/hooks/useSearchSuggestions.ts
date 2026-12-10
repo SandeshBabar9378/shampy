@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { getActivePodcastsEnabled } from "@/lib/podcastSettings";
 
-export type SuggestionType = "song" | "artist" | "playlist";
+export type SuggestionType = "song" | "artist" | "playlist" | "podcaster";
 
 export interface SearchSuggestion {
   type: SuggestionType;
@@ -31,7 +32,7 @@ function isSuggestion(value: unknown): value is SearchSuggestion {
   if (typeof value !== "object" || value === null) return false;
   const item = value as Record<string, unknown>;
   return (
-    (item.type === "song" || item.type === "artist" || item.type === "playlist") &&
+    (item.type === "song" || item.type === "artist" || item.type === "playlist" || item.type === "podcaster") &&
     typeof item.id === "string" &&
     item.id.length > 0 &&
     typeof item.title === "string" &&
@@ -98,7 +99,14 @@ export function useSearchSuggestions(query: string): UseSearchSuggestionsResult 
           const raw = typeof data === "object" && data !== null
             ? (data as { items?: unknown }).items
             : [];
-          const next = Array.isArray(raw) ? raw.filter(isSuggestion) : [];
+          const items = Array.isArray(raw) ? raw.filter(isSuggestion) : [];
+          // Podcasts are opt-in (Settings → Podcasts). When off, podcaster
+          // suggestions must never surface even though /api/suggest returns
+          // them — the server can't see this device-local setting, so the
+          // gate lives here, at the consumer that owns the preference.
+          const next = getActivePodcastsEnabled()
+            ? items
+            : items.filter((item) => item.type !== "podcaster");
 
           cacheRef.current.set(key, next);
           while (cacheRef.current.size > CACHE_MAX) {

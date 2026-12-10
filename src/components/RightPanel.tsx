@@ -2,7 +2,7 @@
 
 import React, { useRef, useState } from "react";
 import {
-  Mic2, Play, Pause, ChevronRight, ChevronLeft, Music2, GripVertical,
+  Play, Pause, ChevronRight, ChevronLeft, Music2, GripVertical,
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { LyricsPanel } from "@/components/LyricsPanel";
@@ -14,7 +14,7 @@ interface RightPanelProps {
   onClose: () => void;
 }
 
-export function RightPanel({ isOpen, onClose }: RightPanelProps) {
+export function RightPanel({ isOpen }: RightPanelProps) {
   const { currentTrack, isPlaying, togglePlay, queue, playTrack, moveQueueItem } = usePlayer();
   const { mode } = useDataMode();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;

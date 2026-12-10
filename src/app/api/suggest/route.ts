@@ -11,7 +11,7 @@ import { rethrowPrerenderSignal } from "@/lib/auth";
  * Every cover is forced to the small mqdefault size.
  */
 
-type SuggestionType = "song" | "artist" | "playlist";
+type SuggestionType = "song" | "artist" | "playlist" | "podcaster";
 
 interface SuggestionItem {
   type: SuggestionType;
@@ -65,6 +65,7 @@ const PLAYLIST_FILTER_PARAMS = "EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ%3D";
 const COMMUNITY_PLAYLIST_FILTER_PARAMS =
   "EgeKAQQoAEABahIQBRADEAQQCRAKEBUQDhAQEBE%3D";
 const ARTIST_FILTER_PARAMS = "EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D";
+const PODCAST_FILTER_PARAMS = "EgcKAQIIAw%3D%3D";
 
 const REQUEST_HEADERS: Record<string, string> = {
   "Content-Type": "application/json",
@@ -187,12 +188,19 @@ function coverForSong(videoId: string): string {
  * Entity covers come from googleusercontent/ytimg. Never upscale them: only a
  * known i.ytimg.com thumbnail is rewritten down to mqdefault, everything else
  * is kept exactly as the source returned it.
+ *
+ * googleusercontent rate-limits (429) under browser bursts, which blanks
+ * artist/podcaster rows. Proxying through same-origin /api/image (cached,
+ * resized) keeps the thumbnail alive — same fix as podcast covers.
  */
 function coverForEntity(thumbnail: string | undefined): string {
   const value = (thumbnail || "").trim();
   if (!value) return getDefaultArtworkFallbackUrl();
   if (value.includes("i.ytimg.com")) {
     return value.replace(/\/(maxres|sd|hq|default)\.jpg(?=[?#]|$)/, "/mqdefault.jpg");
+  }
+  if (/^https?:\/\//i.test(value)) {
+    return `/api/image?url=${encodeURIComponent(value)}&size=80&q=80`;
   }
   return value;
 }
@@ -283,6 +291,34 @@ function parsePlaylist(value: unknown): SuggestionItem | null {
   };
 }
 
+/**
+ * Podcasters: a person search — typing "Raj Shamani" should surface the
+ * podcaster, not just songs. Shows come from the podcast-filtered search;
+ * the row is labelled Podcaster so it reads as a person, like Artist.
+ * Cover goes through /api/image so googleusercontent 429s can't blank it.
+ *
+ * Guard: the row's subtitle type must literally be "Podcast". The podcast
+ * filter still mixes artist/album/playlist rows in, and labelling those
+ * "Podcaster" is exactly the bug this prevents.
+ */
+function parsePodcaster(value: unknown): SuggestionItem | null {
+  const renderer = asObject(value)?.musicResponsiveListItemRenderer;
+  if (!renderer) return null;
+  const item = renderer as ResponsiveItem;
+  const subtitleRuns = columnRuns(asArray(item.flexColumns), 1);
+  const typeText = runsText(subtitleRuns).split("•")[0]?.trim().toLowerCase() || "";
+  if (typeText !== "podcast") return null;
+  const fields = parseBrowseFields(value);
+  if (!fields) return null;
+  return {
+    type: "podcaster",
+    id: fields.browseId,
+    title: fields.title,
+    subtitle: fields.metadata[0] ? `Podcaster • ${fields.metadata[0]}` : "Podcaster",
+    cover: coverForEntity(fields.thumbnail),
+  };
+}
+
 function parseList<T extends { id: string }>(
   data: unknown,
   parse: (value: unknown) => T | null,
@@ -333,19 +369,21 @@ function writeCache(key: string, items: SuggestionItem[]): void {
   }
 }
 
-/** Round-robin the three pools so the first screen always reads as a mix. */
+/** Round-robin the pools so the first screen always reads as a mix. */
 function mixSongsArtistsPlaylists(
   songs: SuggestionItem[],
   artists: SuggestionItem[],
   playlists: SuggestionItem[],
   max: number,
+  podcasters: SuggestionItem[] = [],
 ): SuggestionItem[] {
   const pools: Record<SuggestionType, SuggestionItem[]> = {
     song: [...songs],
     artist: [...artists],
     playlist: [...playlists],
+    podcaster: [...podcasters],
   };
-  const order: SuggestionType[] = ["song", "artist", "playlist"];
+  const order: SuggestionType[] = ["song", "podcaster", "artist", "playlist"];
   const seen = new Set<string>();
   const mixed: SuggestionItem[] = [];
   let progressed = true;
@@ -379,15 +417,17 @@ export async function GET(req: NextRequest) {
     const cached = readCache(cacheKey);
     if (cached) return NextResponse.json({ items: cached });
 
-    const [songData, artistData, playlistData, communityData] = await Promise.all([
+    const [songData, artistData, playlistData, communityData, podcastData] = await Promise.all([
       requestSearch({ query: q, params: SONG_FILTER_PARAMS }),
       requestSearch({ query: q, params: ARTIST_FILTER_PARAMS }),
       requestSearch({ query: q, params: PLAYLIST_FILTER_PARAMS }),
       requestSearch({ query: q, params: COMMUNITY_PLAYLIST_FILTER_PARAMS }),
+      requestSearch({ query: q, params: PODCAST_FILTER_PARAMS }),
     ]);
 
     const songs = songData ? parseList(songData, parseSong, 6) : [];
     const artists = artistData ? parseList(artistData, parseArtist, 3) : [];
+    const podcasters = podcastData ? parseList(podcastData, parsePodcaster, 3) : [];
 
     // Combine official + community playlists, keeping unique browseIds.
     const playlists: SuggestionItem[] = [];
@@ -401,7 +441,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const items = mixSongsArtistsPlaylists(songs, artists, playlists, 6);
+    const items = mixSongsArtistsPlaylists(songs, artists, playlists, 6, podcasters);
     writeCache(cacheKey, items);
     return NextResponse.json({ items });
   } catch (error) {

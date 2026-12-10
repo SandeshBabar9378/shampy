@@ -14,8 +14,8 @@
 
 import type { StreamQuality } from "./ytStream";
 
-export type DownloadGroupKind = "album" | "playlist";
-export type DownloadCollectionKind = "album" | "playlist" | "songs";
+export type DownloadGroupKind = "album" | "playlist" | "podcast";
+export type DownloadCollectionKind = "album" | "playlist" | "podcast" | "songs";
 
 /**
  * Ordered, offline-safe metadata for one downloaded collection.

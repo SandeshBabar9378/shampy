@@ -5,7 +5,6 @@ import {
   getActiveImageQuality,
   getArtworkUrlForRole,
   IMAGE_QUALITY_TARGET_WIDTH,
-  resolveArtworkSize,
   type ArtworkRole,
 } from "@/lib/imageQuality";
 
@@ -24,21 +23,6 @@ const YOUTUBE_THUMBNAIL_SUFFIXES: Record<YouTubeArtworkQuality, string> = {
   sd: "sddefault.jpg",
   max: "maxresdefault.jpg",
 };
-
-/**
- * Applies the saved image-quality setting:
- *   data-saver → mqdefault everywhere,
- *   high       → maxresdefault only for `large` artwork,
- *   balanced   → exactly the caller's requested quality (today's URLs).
- */
-function qualityForMode(
-  quality: YouTubeArtworkQuality,
-  mode: DataMode,
-  role: ArtworkRole = "list",
-): YouTubeArtworkQuality {
-  if (mode === "low") return role === "large" ? "mq" : "default";
-  return resolveArtworkSize(quality, role);
-}
 
 /** Pick the largest real thumbnail (YouTube lists sizes in ascending order). */
 function bestThumbnailUrl(

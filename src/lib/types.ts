@@ -63,3 +63,26 @@ export interface UserProfile {
   /** Present only for signed-in accounts; guests have none. */
   email?: string;
 }
+
+/** A podcast show saved to the Library (keyed by the YouTube Music browseId). */
+export interface SavedPodcast {
+  id: string;
+  title: string;
+  author: string;
+  thumbnail: string;
+  episodeCount: number;
+}
+
+/** One podcast episode as returned by the catalogue browse endpoint. */
+export interface PodcastEpisode {
+  videoId: string;
+  title: string;
+  /** Show name / channel that published the episode. */
+  show: string;
+  thumbnail: string;
+  duration: number;
+  /** Human-readable date or "• 12K views" style suffix, shown as-is. */
+  meta?: string;
+  description?: string;
+}
+

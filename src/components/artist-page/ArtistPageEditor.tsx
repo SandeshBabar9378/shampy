@@ -14,7 +14,7 @@
  * with unsaved picks asks before it throws them away.
  */
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { ArtistPageEditorAddBlocks } from "@/components/artist-page/ArtistPageEditorAddBlocks";
@@ -60,7 +60,7 @@ export function ArtistPageEditor(props: ArtistPageEditorProps) {
   );
 }
 
-function EditorForm({ mode, initial, existingIds, onClose, onSaved, onDeleted }: ArtistPageEditorProps) {
+function EditorForm({ mode, initial, existingIds, onClose, onSaved }: ArtistPageEditorProps) {
   const [displayName, setDisplayName] = useState(initial.displayName);
   const [bio, setBio] = useState(initial.bio);
   const [coverUrl, setCoverUrl] = useState(initial.coverUrl);
@@ -68,7 +68,6 @@ function EditorForm({ mode, initial, existingIds, onClose, onSaved, onDeleted }:
   const [draft, setDraft] = useState<ArtistDraft>(() => emptyArtistDraft());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Survives a partial save, so a retry patches the page instead of posting it
   // again, and only writes the picks that are still in the form.
@@ -76,7 +75,6 @@ function EditorForm({ mode, initial, existingIds, onClose, onSaved, onDeleted }:
   const [pageSlug, setPageSlug] = useState<string | null>(null);
 
   const additions = draftAdditions(draft);
-  const pendingCount = additions.length;
 
   const handleClose = () => {
     if (busy) return;
@@ -174,29 +172,6 @@ function EditorForm({ mode, initial, existingIds, onClose, onSaved, onDeleted }:
       onSaved({ slug: slug ?? "" });
     } catch {
       setError("Couldn't save your artist page");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleDelete = async () => {
-    if (busy) return;
-    if (!confirmDelete) {
-      setConfirmDelete(true);
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/artist-page", { method: "DELETE" });
-      if (!res.ok) {
-        const body: { error?: string } = await res.json().catch(() => ({}));
-        setError(body.error || "Couldn't delete your artist page");
-        return;
-      }
-      onDeleted?.();
-    } catch {
-      setError("Couldn't delete your artist page");
     } finally {
       setBusy(false);
     }

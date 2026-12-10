@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsc src/lib/carouselBase.ts src/lib/carouselMachine.ts src/lib/shellNavigation.ts src/lib/homeChart.ts src/lib/featuredCarousel.ts --outDir .tmp-carousel --module commonjs --target es2017 --skipLibCheck && node --test tests/carousel.test.cjs tests/coverflowControls.test.cjs tests/homeChart.test.cjs tests/mobileHomeLayout.test.cjs tests/shellNavigation.test.cjs tests/featuredCarousel.test.cjs tests/quality-lock.test.ts",
+    "test": "tsc src/lib/carouselBase.ts src/lib/carouselMachine.ts src/lib/shellNavigation.ts src/lib/homeChart.ts src/lib/featuredCarousel.ts src/lib/crossfade.ts src/lib/podcastRecommend.ts --outDir .tmp-carousel --module commonjs --target es2017 --skipLibCheck && node --test tests/carousel.test.cjs tests/coverflowControls.test.cjs tests/homeChart.test.cjs tests/mobileHomeLayout.test.cjs tests/shellNavigation.test.cjs tests/featuredCarousel.test.cjs tests/crossfade.test.cjs tests/podcastRecommend.test.cjs tests/quality-lock.test.ts",
     "db:migrate": "node --env-file=.env scripts/migrate-postgres.mjs",
     "db:import-sqlite": "node --env-file=.env scripts/migrate-sqlite-to-postgres.mjs"
   },

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { ArrowLeft, Disc3, Download, ListMusic, Play, Check, Plus, MoreVertical, X, Mic2 } from "lucide-react";
+import { ArrowLeft, Disc3, Download, Play, Check, Plus, MoreVertical, Mic2 } from "lucide-react";
 import { AnimatedShuffle } from "@/components/animations/MotionIcons";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";

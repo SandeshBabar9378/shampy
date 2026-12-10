@@ -25,6 +25,7 @@ import {
   GripVertical,
   Folder,
   Disc3,
+  Podcast as PodcastIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -34,7 +35,7 @@ import { PlaylistCard } from "@/components/PlaylistCard";
 import { CreatePlaylistModal } from "@/components/CreatePlaylistModal";
 import { useAppShell } from "@/context/AppShellContext";
 import { usePlayer } from "@/context/PlayerContext";
-import type { Playlist, SavedAlbum, SavedPlaylist, Track } from "@/lib/types";
+import type { Playlist, SavedAlbum, SavedPlaylist, SavedPodcast, Track } from "@/lib/types";
 import { FEATURED_PLAYLISTS, CURATED_TRACKS } from "@/lib/musicProvider";
 import { useDominantColor } from "@/hooks/useDominantColor";
 import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
@@ -45,6 +46,7 @@ import { MobileHome } from "@/components/home/MobileHome";
 import { MobileHomeOld } from "@/components/home/MobileHomeOld";
 import { MobileHomeApple } from "@/components/home/MobileHomeApple";
 import { useHomeMode } from "@/hooks/useHomeMode";
+import { usePodcastsEnabled, getActivePodcastsEnabled } from "@/hooks/usePodcastsEnabled";
 import { useLibraryPlaylistReorder } from "@/hooks/useLibraryPlaylistReorder";
 import { FolderCard } from "@/components/library/FolderCard";
 import { FolderSheet } from "@/components/library/FolderSheet";
@@ -72,10 +74,11 @@ const LIBRARY_CHIPS = [
   { key: "playlists", label: "Playlists" },
   { key: "artists", label: "Artists" },
   { key: "albums", label: "Albums" },
+  { key: "podcasts", label: "Podcasts" },
   { key: "folders", label: "Folders" },
 ] as const;
 
-type LibraryFilterKey = "playlists" | "artists" | "albums" | "folders";
+type LibraryFilterKey = "playlists" | "artists" | "albums" | "podcasts" | "folders";
 
 /** These Library cards keep their place on every device, in this order. */
 const LIBRARY_FIXED_IDS = ["fixed:liked", "fixed:recent", "fixed:downloads"] as const;
@@ -95,7 +98,8 @@ type LibraryEntry =
     }
   | { kind: "playlist"; id: string; name: string; playlist: Playlist; href: string }
   | { kind: "saved"; id: string; name: string; saved: SavedPlaylist; href: string }
-  | { kind: "album"; id: string; name: string; album: SavedAlbum; href: string };
+  | { kind: "album"; id: string; name: string; album: SavedAlbum; href: string }
+  | { kind: "podcast"; id: string; name: string; podcast: SavedPodcast; href: string };
 
 type LibraryApiTrack = {
   videoId?: string;
@@ -111,6 +115,7 @@ function folderItemOfEntry(entry: LibraryEntry): { type: FolderItemType; id: str
   if (entry.kind === "playlist") return { type: "playlist", id: entry.playlist.id };
   if (entry.kind === "saved") return { type: "playlist", id: entry.saved.id };
   if (entry.kind === "album") return { type: "album", id: entry.album.id };
+  if (entry.kind === "podcast") return { type: "podcast", id: entry.podcast.id };
   return null;
 }
 
@@ -120,6 +125,7 @@ function coverOfEntry(entry: LibraryEntry | undefined): string | null {
   if (entry.kind === "playlist") return entry.playlist.coverUrl || null;
   if (entry.kind === "saved") return entry.saved.thumbnail || null;
   if (entry.kind === "album") return entry.album.thumbnail || null;
+  if (entry.kind === "podcast") return entry.podcast.thumbnail || null;
   return null;
 }
 
@@ -182,10 +188,13 @@ const SearchResultRow = React.memo(function SearchResultRow({
 export default function Home() {
   const router = useRouter();
   const { currentView, setCurrentView, goBack, backLabel, searchQuery, setSearchQuery, searchSubmitNonce, submitSearch, openCreatePlaylist } = useAppShell();
-  const { user, playlists, savedPlaylists, savedAlbums, likedSongIds, followedArtists, playTrack, playShuffledQueue, playNext, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks, refreshLibrary } = usePlayer();
+  const { user, playlists, savedPlaylists, savedAlbums, savedPodcasts, likedSongIds, followedArtists, playTrack, playShuffledQueue, playNext, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks, refreshLibrary } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
   const { mode: homeMode } = useHomeMode();
+  // Podcasts discovery is opt-in (Settings). Off = no podcast fetch and no
+  // Podcasts search section; Library/save paths stay untouched either way.
+  const { enabled: podcastsEnabled } = usePodcastsEnabled();
 
   // Pull-to-refresh: a touch pull from the very top of the Home viewport. The
   // hook refuses to engage anywhere else, so normal scrolling is untouched, and
@@ -230,12 +239,29 @@ export default function Home() {
   >([]);
   const [searchAlbums, setSearchAlbums] = useState<{ title: string; artist: string; cover: string; browseId: string }[]>([]);
   const [searchPlaylists, setSearchPlaylists] = useState<{ browseId: string; title: string; author: string; thumbnail: string; isCommunity?: boolean }[]>([]);
+  const [searchPodcasts, setSearchPodcasts] = useState<{ browseId: string; title: string; author: string; thumbnail: string }[]>([]);
+
+  // Toggling Podcasts off must also drop any podcast results already in
+  // state from an earlier enabled search — otherwise the search page keeps
+  // showing the old "Podcasts" section until the next query runs.
+  useEffect(() => {
+    if (!podcastsEnabled) setSearchPodcasts([]);
+  }, [podcastsEnabled]);
+  // Podcasts hub page (sidebar "Podcasts" view): podcasters rail + shelves,
+  // loaded lazily only when that view opens and the feature is enabled.
+  const [podcastHub, setPodcastHub] = useState<{
+    podcasters: { browseId: string; title: string; author: string; thumbnail: string }[];
+    shelves: { key: string; title: string; shows: { browseId: string; title: string; author: string; thumbnail: string }[] }[];
+  } | null>(null);
+  const [podcastHubLoading, setPodcastHubLoading] = useState(false);
+  const [podcastHubLoadedFor, setPodcastHubLoadedFor] = useState(false);
   const [communityHomePlaylists, setCommunityHomePlaylists] = useState<{ browseId: string; title: string; author: string; thumbnail: string; isCommunity?: boolean }[]>([]);
   const [searchTopResult, setSearchTopResult] = useState<Track | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const searchRequestRef = useRef<AbortController | null>(null);
   const searchRequestIdRef = useRef(0);
   const lastSubmittedSearchRef = useRef<{ query: string; nonce: number } | null>(null);
+
 
   const [homeTracks, setHomeTracks] = useState<Track[]>(CURATED_TRACKS);
   const [recommendations, setRecommendations] = useState<Track[]>([]);
@@ -250,6 +276,59 @@ export default function Home() {
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [recentlyPlayed, setRecentlyPlayed] = useState<Track[]>([]);
   const [languagePreference, setLanguagePreference] = useState<string>("Hindi");
+
+  useEffect(() => {
+    if (currentView !== "podcasts" || !podcastsEnabled || podcastHubLoadedFor) return;
+    let cancelled = false;
+    setPodcastHubLoading(true);
+    const signals = (() => {
+      try {
+        return {
+          queries: JSON.parse(window.localStorage.getItem("shubhu_search_history") || "[]") as string[],
+        };
+      } catch {
+        return { queries: [] as string[] };
+      }
+    })();
+    const qs = new URLSearchParams({ hub: "1" });
+    if (signals.queries.length > 0) qs.set("q", signals.queries.slice(0, 6).join("|"));
+    if (languagePreference) qs.set("lang", languagePreference);
+    if (followedArtists.length > 0) qs.set("follow", followedArtists.map((a) => a.name).slice(0, 8).join("|"));
+    if (savedPodcasts.length > 0) {
+      qs.set("saved", savedPodcasts.map((p) => `${p.author}::${p.title}`).slice(0, 8).join("|"));
+    }
+    // Taste hints from liked/recent artists nudge the hub too.
+    const hints = [...likedTracks, ...recentlyPlayed]
+      .map((track) => track.artist)
+      .filter(Boolean)
+      .slice(0, 6);
+    if (hints.length > 0) qs.set("hints", hints.join("|"));
+    fetch(`/api/podcast?${qs.toString()}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: {
+        podcasters?: { browseId: string; title: string; author: string; thumbnail: string }[];
+        shelves?: { key: string; title: string; shows: { browseId: string; title: string; author: string; thumbnail: string }[] }[];
+      } | null) => {
+        if (cancelled) return;
+        setPodcastHub({
+          podcasters: Array.isArray(data?.podcasters) ? data.podcasters : [],
+          shelves: Array.isArray(data?.shelves) ? data.shelves : [],
+        });
+        setPodcastHubLoadedFor(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPodcastHub({ podcasters: [], shelves: [] });
+          setPodcastHubLoadedFor(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPodcastHubLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentView, podcastsEnabled, podcastHubLoadedFor, followedArtists, savedPodcasts, languagePreference, likedTracks, recentlyPlayed]);
   const [mounted, setMounted] = useState(false);
   // Phone Library filters: tapping chips narrows the view; none selected = All.
   const [libraryFilters, setLibraryFilters] = useState<LibraryFilterKey[]>([]);
@@ -509,6 +588,13 @@ export default function Home() {
         album,
         href: `/album/${album.id}`,
       })),
+      ...savedPodcasts.map((podcast) => ({
+        kind: "podcast" as const,
+        id: `pod:${podcast.id}`,
+        name: podcast.title,
+        podcast,
+        href: `/podcast/${podcast.id}`,
+      })),
     ],
     [
       likedTracks,
@@ -519,6 +605,7 @@ export default function Home() {
       playlists,
       savedPlaylists,
       savedAlbums,
+      savedPodcasts,
     ],
   );
   // Albums are their own category: they no longer sit inside the playlist grid.
@@ -540,7 +627,6 @@ export default function Home() {
     togglePin: toggleLibraryPin,
     isPinned: isLibraryPinned,
     isLocked: isLibraryLocked,
-    commitOrder,
     openMenuAt: openLibraryMenuAt,
   } = useLibraryPlaylistReorder(libraryEntries, libraryGridRef, LIBRARY_FIXED_IDS, {
     onCardLongPress: (entryId) => {
@@ -1036,6 +1122,7 @@ export default function Home() {
     setSearchArtistPages([]);
     setSearchAlbums([]);
     setSearchPlaylists([]);
+    setSearchPodcasts([]);
     setSearchTopResult(null);
     setIsSearching(false);
   }, []);
@@ -1056,9 +1143,30 @@ export default function Home() {
     const searchLimit = activeMode === "low" ? 25 : 50;
 
     fetch(`/api/search?q=${encodeURIComponent(trimmedQuery)}&limit=${searchLimit}&mode=${activeMode}`, { signal: controller.signal })
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        // Podcasts are opt-in (Settings). Off by default, so don't even fetch;
+        // the Library filter and saved shows are never gated by this.
+        if (!getActivePodcastsEnabled()) return { data, podcasts: [] as typeof searchPodcasts };
+        // Podcasts come from their own endpoint; never block song results on it.
+        const podcastPromise = fetch(`/api/podcast?q=${encodeURIComponent(trimmedQuery)}`, { signal: controller.signal })
+          .then((podcastRes) => (podcastRes.ok ? podcastRes.json() : { shows: [] }))
+          .then((podcastData: { shows?: { browseId: string; title: string; author?: string; thumbnail?: string }[] }) =>
+            Array.isArray(podcastData.shows)
+              ? podcastData.shows.map((show) => ({
+                  browseId: show.browseId,
+                  title: show.title,
+                  author: show.author || "",
+                  thumbnail: show.thumbnail || getDefaultArtworkFallbackUrl(),
+                }))
+              : [],
+          )
+          .catch(() => []);
+        return { data, podcasts: await podcastPromise };
+      })
+      .then(({ data, podcasts }) => {
         if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+        setSearchPodcasts(podcasts);
 
         const rawTracks: { videoId?: string; id?: string; title: string; artist: string; album?: string; thumbnail?: string; coverUrl?: string; duration?: number; artistId?: string }[] = Array.isArray(data)
           ? data
@@ -1086,8 +1194,7 @@ export default function Home() {
           setSearchAlbums([]);
           setSearchPlaylists([]);
           setSearchTopResult(null);
-        } else {
-          setSearchTopResult(
+        } else {          setSearchTopResult(
             data.topResult && hasVideoId(data.topResult) ? toTrack(data.topResult) : mappedTracks[0] || null,
           );
           setSearchArtists(
@@ -1123,7 +1230,7 @@ export default function Home() {
         console.error("Search failed", error);
         setIsSearching(false);
       });
-  }, [clearSearchResults, mode]);
+  }, [clearSearchResults]);
 
   // Search only runs on explicit submission (Enter/Go/icon). Typing updates input only.
   useEffect(() => {
@@ -1138,6 +1245,12 @@ export default function Home() {
     const previous = lastSubmittedSearchRef.current;
     if (previous && previous.query === trimmed && previous.nonce === searchSubmitNonce) return;
     lastSubmittedSearchRef.current = { query: trimmed, nonce: searchSubmitNonce };
+    // Remember taste queries for the Podcasts hub ("Made for you").
+    try {
+      const stored = JSON.parse(window.localStorage.getItem("shubhu_search_history") || "[]") as string[];
+      const next = [trimmed, ...stored.filter((q) => q.toLowerCase() !== trimmed.toLowerCase())].slice(0, 12);
+      window.localStorage.setItem("shubhu_search_history", JSON.stringify(next));
+    } catch { /* private mode — hub falls back to Indian defaults */ }
     queueMicrotask(() => runSearch(trimmed));
   }, [clearSearchResults, currentView, runSearch, searchQuery, searchSubmitNonce]);
 
@@ -1239,11 +1352,14 @@ export default function Home() {
     const url =
       entry.kind === "saved"
         ? `/api/playlist?id=${encodeURIComponent(entry.saved.id)}`
-        : `/api/album?id=${encodeURIComponent(entry.album.id)}`;
+        : entry.kind === "podcast"
+          ? `/api/podcast?id=${encodeURIComponent(entry.podcast.id)}`
+          : `/api/album?id=${encodeURIComponent(entry.album.id)}`;
     const res = await fetch(url);
     if (!res.ok) throw new Error("Failed to load tracks");
-    const data: { tracks?: LibraryApiTrack[] } = await res.json();
-    const tracks: Track[] = (Array.isArray(data.tracks) ? data.tracks : [])
+    const data: { tracks?: LibraryApiTrack[]; episodes?: LibraryApiTrack[] } = await res.json();
+    const rawItems = entry.kind === "podcast" ? data.episodes ?? [] : data.tracks ?? [];
+    const tracks: Track[] = rawItems
       .filter((item): item is LibraryApiTrack & { videoId: string } => Boolean(item.videoId))
       .map((item) => ({
         id: item.videoId,
@@ -1291,6 +1407,17 @@ export default function Home() {
         total,
         artworkUrl: entry.album.thumbnail || undefined,
         author: entry.album.author || undefined,
+      };
+    }
+    if (entry.kind === "podcast") {
+      return {
+        kind: "podcast" as const,
+        id: `podcast:${entry.podcast.id}`,
+        title: entry.name,
+        index: 0,
+        total,
+        artworkUrl: entry.podcast.thumbnail || undefined,
+        author: entry.podcast.author || undefined,
       };
     }
     return {
@@ -1471,12 +1598,13 @@ export default function Home() {
   const showPlaylists = libraryShowAll || libraryFilters.includes("playlists");
   const showArtists = libraryShowAll || libraryFilters.includes("artists");
   const showAlbums = libraryShowAll || libraryFilters.includes("albums");
+  const showPodcasts = libraryShowAll || libraryFilters.includes("podcasts");
   const showFolders = libraryShowAll || libraryFilters.includes("folders");
   // A folder is a copy: the card keeps its place in the Library while it also
   // shows inside the folder, so nothing is filtered out here.
   const visibleLibraryEntries = orderedLibraryEntries.filter((entry) => {
-    // Albums render in their own section below the folders.
-    if (entry.kind === "album") return false;
+    // Albums and podcasts render in their own sections below the folders.
+    if (entry.kind === "album" || entry.kind === "podcast") return false;
     if (entry.kind === "recent" || entry.kind === "downloads" || entry.kind === "downloadtest") {
       return libraryShowAll;
     }
@@ -1492,6 +1620,7 @@ export default function Home() {
     showPlaylists ||
     (showFolders && libraryFolders.length > 0) ||
     (showAlbums && savedAlbums.length > 0) ||
+    (showPodcasts && savedPodcasts.length > 0) ||
     (showArtists && (libraryArtists.length > 0 || followedArtists.length > 0));
 
   return (
@@ -1919,6 +2048,7 @@ export default function Home() {
                 (searchResults.length > 0 ||
                   searchTopResult !== null ||
                   searchPlaylists.length > 0 ||
+                  searchPodcasts.length > 0 ||
                   searchArtists.length > 0 ||
                   searchArtistPages.length > 0 ||
                   searchAlbums.length > 0) &&
@@ -2088,6 +2218,48 @@ export default function Home() {
                       </div>
                     )}
 
+                    {/* PODCASTS Section — opt-in feature, hidden unless enabled in Settings */}
+                    {podcastsEnabled && searchPodcasts.length > 0 && (
+                      <div>
+                        <h3 className="mb-4 font-display text-lg font-semibold text-white">Podcasts</h3>
+                        <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 scrollbar-hide">
+                          {searchPodcasts.map((podcast) => (
+                            <button
+                              type="button"
+                              key={podcast.browseId}
+                              onClick={() => router.push(`/podcast/${podcast.browseId}`)}
+                              title={podcast.title}
+                              className="shrink-0 w-[142px] sm:w-40 p-2.5 sm:p-3 bg-neutral-900/50 hover:bg-neutral-800/70 rounded-2xl cursor-pointer group text-left transition-all duration-300 border border-white/5 hover:border-white/10 shadow-sm hover:shadow-xl hover:-translate-y-0.5"
+                            >
+                              <div className="relative w-full aspect-square rounded-xl overflow-hidden mb-3 bg-neutral-800">
+                                <img
+                                  src={normalizeArtworkUrl(podcast.thumbnail)}
+                                  alt={podcast.title}
+                                  crossOrigin="anonymous"
+                                  referrerPolicy="no-referrer"
+                                  loading="lazy"
+                                  decoding="async"
+                                  onError={(e) => {
+                                    e.currentTarget.src = getDefaultArtworkFallbackUrl();
+                                  }}
+                                  className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                                />
+                                <span className="absolute left-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white backdrop-blur-sm">
+                                  Podcast
+                                </span>
+                              </div>
+                              <p className="text-[13px] font-semibold text-white truncate group-hover:text-[var(--theme-accent)] transition-colors">
+                                {podcast.title}
+                              </p>
+                              <p className="text-[11px] text-neutral-400 truncate mt-0.5">
+                                {podcast.author || "Podcast"}
+                              </p>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     {/* ARTIST PAGES — public /u/ pages from our own DB */}
                     {searchArtistPages.length > 0 && (
                       <div>
@@ -2236,6 +2408,7 @@ export default function Home() {
                 searchArtists.length === 0 &&
                 searchArtistPages.length === 0 &&
                 searchAlbums.length === 0 &&
+                searchPodcasts.length === 0 &&
                 searchPlaylists.length === 0 && (
                 <div className="space-y-7">
                   {/* Browse by mood */}
@@ -2405,6 +2578,169 @@ export default function Home() {
                   ))
                 )}
               </div>
+            </div>
+          )}
+
+          {/* ===================== PODCASTS VIEW (opt-in via Settings) ===================== */}
+          {currentView === "podcasts" && podcastsEnabled && (
+            <div className="space-y-7 animate-in fade-in duration-200">
+              <button
+                onClick={() => goBack()}
+                className="sm:hidden inline-flex items-center gap-2 text-sm text-neutral-400 hover:text-white cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                {backLabel}
+              </button>
+
+              {/* Hero — custom podcast header, artist-page style */}
+              <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-b from-neutral-800/80 via-neutral-950/70 to-[var(--background)] p-5 sm:p-8 shadow-2xl">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 opacity-25"
+                  style={{
+                    backgroundImage:
+                      "radial-gradient(circle at 18% 20%, rgba(16,185,129,0.35), transparent 42%), radial-gradient(circle at 82% 10%, rgba(217,70,239,0.22), transparent 45%)",
+                  }}
+                />
+                <div className="relative flex flex-col sm:flex-row sm:items-end gap-4 sm:gap-6">
+                  <div className="grid h-24 w-24 sm:h-36 sm:w-36 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500/25 via-neutral-900 to-fuchsia-500/20 ring-1 ring-white/10 shadow-2xl">
+                    <PodcastIcon className="h-12 w-12 sm:h-16 sm:w-16 text-emerald-300" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-emerald-400 font-mono">
+                      Shows · Stories · Conversations
+                    </p>
+                    <h1 className="font-display text-4xl sm:text-6xl font-bold leading-none tracking-tight text-white mt-2">
+                      Podcasts
+                    </h1>
+                    <p className="mt-2 max-w-xl text-xs sm:text-sm leading-relaxed text-neutral-400">
+                      Famous shows, naye podcasters aur community picks — ek tap mein play, dusre tap mein Library mein save.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Your saved shows */}
+              {savedPodcasts.length > 0 && (
+                <div>
+                  <div className="mb-3 flex items-center gap-2">
+                    <Heart className="h-4 w-4 text-[var(--theme-accent)]" />
+                    <h2 className="text-sm font-extrabold tracking-tight text-white">Your saved podcasts</h2>
+                    <span className="font-mono text-[11px] text-neutral-500">{savedPodcasts.length}</span>
+                  </div>
+                  <div className="library-grid shubhu-thumb-grid grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4">
+                    {savedPodcasts.map((podcast) => (
+                      <PlaylistCard
+                        key={podcast.id}
+                        playlist={{
+                          id: podcast.id,
+                          name: podcast.title,
+                          coverUrl: podcast.thumbnail,
+                          trackCount: podcast.episodeCount,
+                          description: podcast.author,
+                        }}
+                        onClick={() => router.push(`/podcast/${podcast.id}`)}
+                        badge="Podcast"
+                        compact
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {podcastHubLoading && !podcastHub ? (
+                <div className="py-16 text-center text-neutral-400">
+                  <div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
+                  <p className="text-xs font-mono">Podcasts load ho rahe hain…</p>
+                </div>
+              ) : podcastHub ? (
+                <>
+                  {/* Podcasters — ek line mein, artist-style circles */}
+                  {podcastHub.podcasters.length > 0 && (
+                    <div>
+                      <h2 className="mb-3 font-display text-lg font-semibold text-white">Podcasters</h2>
+                      <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 scrollbar-hide sm:mx-0 sm:flex-wrap sm:px-0">
+                        {podcastHub.podcasters.map((podcaster) => (
+                          <button
+                            key={`${podcaster.author}-${podcaster.browseId}`}
+                            type="button"
+                            onClick={() => router.push(`/podcast/${podcaster.browseId}`)}
+                            title={podcaster.title}
+                            className="group flex w-[104px] shrink-0 snap-start flex-col items-center text-center cursor-pointer"
+                          >
+                            <span className="relative mb-2 block h-20 w-20 sm:h-24 sm:w-24 overflow-hidden rounded-full border border-white/10 shadow-lg transition-transform group-hover:scale-[1.04]">
+                              <img
+                                src={normalizeArtworkUrl(podcaster.thumbnail)}
+                                alt={podcaster.author}
+                                crossOrigin="anonymous"
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                decoding="async"
+                                onError={(e) => {
+                                  e.currentTarget.src = getDefaultArtworkFallbackUrl();
+                                }}
+                                className="h-full w-full object-cover"
+                              />
+                            </span>
+                            <span className="w-full truncate text-[12px] font-semibold text-white group-hover:text-[var(--theme-accent)] transition-colors">
+                              {podcaster.author}
+                            </span>
+                            <span className="w-full truncate text-[10px] text-neutral-400">
+                              {podcaster.title}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Shelves: Made for you / Indian / Famous / Community / … */}
+                  {podcastHub.shelves.map((shelf) => (
+                    <div key={shelf.key}>
+                      <h2 className="mb-3 font-display text-lg font-semibold text-white">{shelf.title}</h2>
+                      <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 scrollbar-hide">
+                        {shelf.shows.map((show) => (
+                          <button
+                            key={show.browseId}
+                            type="button"
+                            onClick={() => router.push(`/podcast/${show.browseId}`)}
+                            title={show.title}
+                            className="group w-[142px] sm:w-40 shrink-0 rounded-2xl border border-white/5 bg-neutral-900/50 p-2.5 text-left shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:border-white/10 hover:bg-neutral-800/70 hover:shadow-xl cursor-pointer sm:p-3"
+                          >
+                            <div className="relative mb-3 aspect-square w-full overflow-hidden rounded-xl bg-neutral-800">
+                              <img
+                                src={normalizeArtworkUrl(show.thumbnail)}
+                                alt={show.title}
+                                crossOrigin="anonymous"
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                decoding="async"
+                                onError={(e) => {
+                                  e.currentTarget.src = getDefaultArtworkFallbackUrl();
+                                }}
+                                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                              />
+                              <span className="absolute left-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white backdrop-blur-sm">
+                                Podcast
+                              </span>
+                            </div>
+                            <p className="truncate text-[13px] font-semibold text-white transition-colors group-hover:text-[var(--theme-accent)]">
+                              {show.title}
+                            </p>
+                            <p className="mt-0.5 truncate text-[11px] text-neutral-400">{show.author || "Podcast"}</p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+
+                  {podcastHub.podcasters.length === 0 && podcastHub.shelves.length === 0 && (
+                    <div className="rounded-2xl border border-dashed border-white/10 px-4 py-10 text-center text-sm text-neutral-400">
+                      Abhi shelves load nahi hui. Search mein podcast naam type karke dekho — shows milte hi yahan save kar sakte ho.
+                    </div>
+                  )}
+                </>
+              ) : null}
             </div>
           )}
 
@@ -2732,6 +3068,27 @@ export default function Home() {
                       />
                     );
                   }
+                  if (entry.kind === "podcast") {
+                    return (
+                      <PlaylistCard
+                        key={entry.id}
+                        libraryId={entry.id}
+                        onMenu={(x, y) => openLibraryMenuAt(x, y, entry.id)}
+                        pinned={isLibraryPinned(entry.id)}
+                        reorderMode={libraryReorderMode && !locked}
+                        playlist={{
+                          id: entry.podcast.id,
+                          name: entry.podcast.title,
+                          coverUrl: entry.podcast.thumbnail,
+                          trackCount: entry.podcast.episodeCount,
+                          description: entry.podcast.author,
+                        }}
+                        onClick={() => router.push(`/podcast/${entry.podcast.id}`)}
+                        badge="Podcast"
+                        compact
+                      />
+                    );
+                  }
                   if (entry.kind === "saved") {
                     return (
                       <PlaylistCard
@@ -2872,6 +3229,35 @@ export default function Home() {
                         }}
                         onClick={() => router.push(`/album/${entry.album.id}`)}
                         badge="Album"
+                        compact
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Podcasts: their own category, after Albums and before Artists. */}
+              {showPodcasts && savedPodcasts.length > 0 && (
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <PodcastIcon className="h-4 w-4 text-[var(--theme-accent)]" />
+                    </div>
+                    <span className="font-mono text-[11px] text-neutral-500">{savedPodcasts.length}</span>
+                  </div>
+                  <div className="library-grid shubhu-thumb-grid grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4">
+                    {savedPodcasts.map((podcast) => (
+                      <PlaylistCard
+                        key={podcast.id}
+                        playlist={{
+                          id: podcast.id,
+                          name: podcast.title,
+                          coverUrl: podcast.thumbnail,
+                          trackCount: podcast.episodeCount,
+                          description: podcast.author,
+                        }}
+                        onClick={() => router.push(`/podcast/${podcast.id}`)}
+                        badge="Podcast"
                         compact
                       />
                     ))}
@@ -3086,10 +3472,19 @@ export default function Home() {
                                 trackCount: entry.album.trackCount,
                                 description: entry.album.author,
                               }
-                            : null;
+                            : entry.kind === "podcast"
+                              ? {
+                                  id: entry.podcast.id,
+                                  name: entry.podcast.title,
+                                  coverUrl: entry.podcast.thumbnail,
+                                  trackCount: entry.podcast.episodeCount,
+                                  description: entry.podcast.author,
+                                }
+                              : null;
                     if (!playlist) return null;
                     const openEntry = () => {
                       if (entry.kind === "album") router.push(`/album/${entry.album.id}`);
+                      else if (entry.kind === "podcast") router.push(`/podcast/${entry.podcast.id}`);
                       else if (entry.kind === "saved") router.push(`/playlist/${entry.saved.id}`);
                       else if (entry.kind === "playlist") setCurrentView(`playlist:${entry.playlist.id}`);
                     };
@@ -3098,7 +3493,7 @@ export default function Home() {
                         key={entry.id}
                         libraryId={entry.id}
                         compact
-                        badge={entry.kind === "album" ? "Album" : undefined}
+                        badge={entry.kind === "album" ? "Album" : entry.kind === "podcast" ? "Podcast" : undefined}
                         playlist={playlist}
                         pinned={isFolderPinned(entry.id)}
                         reorderMode={folderReorderMode}

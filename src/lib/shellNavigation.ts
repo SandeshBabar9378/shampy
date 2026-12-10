@@ -45,6 +45,8 @@ export function viewLabel(view: string): string {
       return "Recently Played";
     case "downloads":
       return "Downloads";
+    case "podcasts":
+      return "Podcasts";
     default:
       return "Home";
   }

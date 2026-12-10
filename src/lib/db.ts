@@ -12,7 +12,7 @@ types.setTypeParser(20, (v) => parseInt(v, 10));
  * ships new DDL re-runs the (idempotent) migration instead of trusting the
  * promise a previous module instance left behind.
  */
-export const SCHEMA_VERSION = "2026-12-10-artist-page-multi-artist";
+export const SCHEMA_VERSION = "2026-12-11-podcast-library";
 
 // Arbitrary but stable int32 key: serializes concurrent initializers.
 const MIGRATION_LOCK_KEY = 2_026_111_901;
@@ -396,6 +396,27 @@ const SCHEMA_SQL = `
   );
   CREATE INDEX IF NOT EXISTS idx_user_library_artists
     ON user_library_artists (user_id, added_at DESC);
+
+  -- Podcasts the listener saved to their Library (YouTube Music shows).
+  -- Like saved playlists: a snapshot card, deletable from the same Library
+  -- surface. Additive only.
+  CREATE TABLE IF NOT EXISTS saved_podcasts (
+    user_id TEXT NOT NULL,
+    podcast_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    author TEXT,
+    thumbnail TEXT,
+    episode_count INTEGER DEFAULT 0,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, podcast_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_saved_podcasts_user ON saved_podcasts (user_id, added_at DESC);
+
+  -- Folders can hold podcasts too. The CHECK is dropped and re-added so older
+  -- databases gain the new value without rewriting rows.
+  ALTER TABLE library_folder_items DROP CONSTRAINT IF EXISTS lfi_type;
+  ALTER TABLE library_folder_items
+    ADD CONSTRAINT lfi_type CHECK (item_type IN ('playlist', 'album', 'podcast'));
 
 `;
 

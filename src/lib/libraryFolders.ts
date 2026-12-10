@@ -7,7 +7,7 @@
  * at the top level of the Library.
  */
 
-export type FolderItemType = "playlist" | "album";
+export type FolderItemType = "playlist" | "album" | "podcast";
 
 export interface FolderItem {
   type: FolderItemType;
@@ -43,7 +43,7 @@ export function cleanFolderItem(raw: unknown): FolderItem | null {
   if (!raw || typeof raw !== "object") return null;
   const value = raw as Record<string, unknown>;
   const type = value.type;
-  if (type !== "playlist" && type !== "album") return null;
+  if (type !== "playlist" && type !== "album" && type !== "podcast") return null;
   if (typeof value.id !== "string") return null;
   const id = value.id.trim();
   if (!id || id.length > 200) return null;

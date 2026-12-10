@@ -62,6 +62,7 @@ const TYPE_LABEL: Record<SearchSuggestion["type"], string> = {
   song: "Song",
   artist: "Artist",
   playlist: "Playlist",
+  podcaster: "Podcaster",
 };
 
 interface SearchSuggestionsProps {

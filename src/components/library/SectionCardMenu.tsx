@@ -27,7 +27,6 @@ export function SectionCardMenu({
   onCopy,
   onPin,
   onReorder,
-  onClose,
   menuRef,
 }: SectionCardMenuProps) {
   if (!position) return null;

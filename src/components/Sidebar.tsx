@@ -2,12 +2,13 @@
 
 import React, { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Home, Search, Library, Plus, Heart, ChevronLeft, ChevronRight, Settings, Download } from "lucide-react";
+import { Home, Search, Library, Plus, Heart, ChevronLeft, ChevronRight, Settings, Download, Podcast } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { PlaylistCollage } from "./PlaylistCollage";
 import { ShubhuBrand } from "./ShubhuLogo";
 import { MobileNavbar } from "./MobileNavbar";
 import { useHomeMode } from "@/hooks/useHomeMode";
+import { usePodcastsEnabled } from "@/hooks/usePodcastsEnabled";
 import { DOWNLOADS_ENABLED } from "@/lib/features";
 import { normalizeArtworkUrl } from "@/lib/artwork";
 
@@ -28,6 +29,9 @@ interface SidebarProps {
 export function Sidebar({ currentView, onSelectView, onOpenProfile, onOpenCreatePlaylist, onOpenSettings, collapsed, onToggleCollapsed, hideDesktop = false, hideMobile = false }: SidebarProps) {
   const { user, playlists, savedPlaylists, setMobileExpanded } = usePlayer();
   const { mode: homeMode } = useHomeMode();
+  // Podcasts are opt-in (Settings → Podcasts). Off hides only this entry;
+  // Library keeps its Podcasts filter and saved shows untouched.
+  const { enabled: podcastsEnabled } = usePodcastsEnabled();
   const router = useRouter();
   const pathname = usePathname();
   const [mounted, setMounted] = useState(false);
@@ -40,9 +44,11 @@ export function Sidebar({ currentView, onSelectView, onOpenProfile, onOpenCreate
     { id: "home", label: "Home", icon: Home },
     { id: "search", label: "Search", icon: Search },
     { id: "liked", label: "Liked songs", icon: Heart },
+    { id: "podcasts", label: "Podcasts", icon: Podcast },
     { id: "downloads", label: "Downloads", icon: Download },
     { id: "library", label: "Your library", icon: Library },
-  ].filter((item) => item.id !== "downloads" || DOWNLOADS_ENABLED);
+  ].filter((item) => item.id !== "downloads" || DOWNLOADS_ENABLED)
+   .filter((item) => item.id !== "podcasts" || podcastsEnabled);
 
   const renderNavItem = ({ id, label, icon: Icon }: (typeof navItems)[number]) => {
     const active = currentView === id;
